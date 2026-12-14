@@ -17,9 +17,9 @@
 
 /* Longest UID list the set parser accepts, in characters.  The parser works on
  * a heap copy of the string, so this limit is about the size of a list and not
- * about the stack: the set holds up to 1024 uids, and those with a separator
- * each need about 7 KiB.  A longer list is rejected rather than truncated, so
- * the caller is never left guessing what was applied. */
+ * about the stack: 8 KiB holds well over a thousand app ids with their
+ * separators.  A longer list is rejected rather than truncated, so the caller
+ * is never left guessing what was applied. */
 #define SUSFS_INJECT_SCOPE_LIST_MAX	8192
 
 /* Whether the open_redirect rules are restricted to this set at all.
