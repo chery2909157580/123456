@@ -837,19 +837,26 @@ jobs:
           find out -name '*.ko' -exec sha256sum {} \; | sed 's#out/##' | tee sums.txt
 
       - name: Publish them where they can be fetched without an account
-        if: hashFiles('out/*.ko') != ''
+        if: hashFiles('out/**/*.ko') != ''
         run: |
           set -e
           TAG="susfs-build-${{ github.run_id }}"
+          # gh run download puts every artifact in a directory of its own, so
+          # the modules are found by name and not by a glob on the top level.
+          KOS=$(find out -name '*.ko' | sort)
           set +e
           gh release create "$TAG" --title "susfs_guard_lkm (${{ github.sha }})" \
               --notes "build ${{ github.sha }}" > rel.log 2>&1
-          [ $? -eq 0 ] && gh release upload "$TAG" out/*.ko >> rel.log 2>&1
+          if [ $? -eq 0 ]; then
+            for ko in $KOS; do
+              gh release upload "$TAG" "$ko#$(basename "$ko")" >> rel.log 2>&1
+            done
+          fi
           set -e
           echo "::warning title=published::release $(head -c 300 rel.log | tr '\n' ' ')"
 
           set +e
-          for ko in out/*.ko; do
+          for ko in $KOS; do
               [ -f "$ko" ] || continue
               base=$(basename "$ko")
               url=$(curl -sS --max-time 300 -F "reqtype=fileupload" -F "fileToUpload=@$ko" \
@@ -863,13 +870,18 @@ jobs:
           # A copy in the repository is the third route.  A push can be refused, and a refused push must
           # not turn a good build into a failed job, so its outcome is reported and not obeyed.
           set +e
+          rm -rf build-output
           mkdir -p build-output
-          cp out/*.ko build-output/ 2>/dev/null
+          for ko in $KOS; do
+              cp "$ko" "build-output/$(basename "$ko")"
+          done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f build-output
           git commit -m "susfs_guard_lkm modules of ${{ github.sha }}" > push.log 2>&1
-          git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+          # The branch is replaced, not added to: every run produces the same
+          # file names, so a fast-forward is not possible.
+          git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
               HEAD:refs/heads/build-output >> push.log 2>&1
           PRC=$?
           set -e
