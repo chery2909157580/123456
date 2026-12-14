@@ -38,6 +38,7 @@ typedef _Bool bool;
 #define ENAMETOOLONG 36
 #define EFAULT 14
 #define ENODEV 19
+#define E2BIG 7
 #define ERANGE 34
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
 typedef unsigned long ulong; typedef unsigned int uint;
