@@ -32,6 +32,8 @@ struct susfs_open_how {
 #include <linux/atomic.h>
 #include <linux/limits.h>
 #include <linux/uaccess.h>
+#include <linux/cred.h>		/* current_uid() */
+#include <linux/string.h>	/* strscpy() */
 #include "susfs_opath.h"
 #include "susfs_open_redirect.h"
 #include "susfs_open_data.h"

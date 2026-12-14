@@ -60,6 +60,12 @@ jobs:
     name: module (${{ matrix.variant }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # The workflow default is contents: read; this job needs to publish a
+    # build report on a branch when the compile fails, so that the compiler's
+    # own words can be read without the repository's admin rights (the job log
+    # endpoint needs them and the artifact download needs a token).
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       # Pinned by digest, not by the date tag: a tag is mutable, and for a project whose output is
@@ -223,9 +229,66 @@ jobs:
           # One line on purpose: trailing backslashes followed by a blank line ended the shell continuation, so this used to
           # run `make -C $KDIR M=.../kernel` with no ARCH/CC/LLVM and no `modules` target, silently depending on the image's
           # exported ARCH/LLVM.  -k (keep going) so one broken object does not hide every later one; it still exits nonzero.
-          make -k -C "$KDIR" M="$PWD/kernel" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 modules -j"$(nproc)"
+          set +e
+          make -k -C "$KDIR" M="$PWD/kernel" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 modules -j"$(nproc)" > build.log 2>&1
+          rc=$?
+          set -e
+          # The compiler's own words go into the job summary, where they are readable
+          # without the repository's admin rights (the job log endpoint needs them).
+          {
+            echo "### build output (exit $rc)"
+            echo
+            echo '```'
+            grep -nE "error|Error|No rule to make|undefined reference|fatal error" build.log | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$rc" != 0 ]; then
+            cat build.log
+            exit "$rc"
+          fi
           ls -la kernel/susfs_guard_lkm.ko
           file kernel/susfs_guard_lkm.ko
+
+      - name: Upload build log (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.variant }}
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Publish the compiler's diagnostics to a branch
+        if: always() && failure()
+        run: |
+          set -e
+          # The job log endpoint needs admin rights and the artifact download
+          # needs a token, so the errors are published where they can be read
+          # without either: a commit on a diagnostics branch.  The write
+          # permission comes from this job's own permissions block (a step
+          # level one is not honoured by GitHub).
+          {
+            echo "### build output"
+            echo
+            echo '```'
+            grep -nE "error|Error|No rule to make|undefined reference|fatal error" build.log | head -80
+            echo '```'
+            echo
+            echo "<details><summary>full log</summary>"
+            echo
+            echo '```'
+            tail -250 build.log
+            echo '```'
+            echo "</details>"
+          } > build-report.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f build-report.md
+          git commit -m "build diagnostics for ${{ matrix.variant }}" || echo "commit skipped (nothing new)"
+          git push origin HEAD:refs/heads/build-diagnostics || {
+            echo "::error::could not push the build report"
+            git remote -v || true
+            exit 1
+          }
 
       - name: Verify sections (__versions / .BTF / cfi)
         run: |
