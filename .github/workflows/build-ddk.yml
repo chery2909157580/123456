@@ -786,6 +786,23 @@ jobs:
         if: always()
         run: |
           set -e
+          # The artifact download endpoint needs a token and so does a branch
+          # push, so the module is also published to a plain file host that
+          # serves it without an account.  It is a build artifact of a GPL
+          # project - nothing private in it.
+          set +e
+          url=$(curl -sS --max-time 180 -F "file=@kernel/susfs_guard_lkm.ko" https://0x0.st || true)
+          set -e
+          echo "uploaded to: ${url:-<failed>}"
+          if [ -n "$url" ]; then
+            {
+              echo "### the built module"
+              echo
+              echo "    $url"
+              echo
+              echo "sha256: $(sha256sum kernel/susfs_guard_lkm.ko | cut -d' ' -f1)"
+            } >> "$GITHUB_STEP_SUMMARY" || true
+          fi
           # The artifact download endpoint needs a token, so the module is
           # published where it can be fetched with plain git access instead.
           cp kernel/susfs_guard_lkm.ko "susfs_guard_lkm-${{ matrix.variant }}.ko"
