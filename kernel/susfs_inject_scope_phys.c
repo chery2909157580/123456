@@ -22,6 +22,7 @@
 #include <linux/module.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
+#include <linux/slab.h>	/* kmalloc(), kfree() */
 #include <linux/uaccess.h>
 #include <linux/kstrtox.h>	/* kstrtol() */
 
@@ -32,9 +33,15 @@
 #include "susfs_log.h"
 #include "susfs_main_data.h"	/* susfs_expose_proc */
 
-/* Long enough for a list of app ids; a longer list is rejected rather than
- * truncated, so the caller is never left guessing what was applied. */
-#define INJECT_SCOPE_CMD_MAX	4096
+/* Long enough for a whole uid list: the set holds up to 1024 uids and those
+ * with a separator each need about 7 KiB, so the parser's own limit plus room
+ * for the command word is what this has to cover.
+ *
+ * The buffer is NOT on the stack.  A kernel stack is 16 KiB, and the 6.1+
+ * kernels refuse a stack frame larger than 2 KiB with -Werror=frame-larger-than,
+ * so a list that does not fit in 2 KiB has to live on the heap.  These two
+ * functions are the only ones that touch it, and neither is on a hot path. */
+#define INJECT_SCOPE_CMD_MAX	(SUSFS_INJECT_SCOPE_LIST_MAX + 32)
 
 /* Split a command buffer on whitespace, in place.  Same shape as the parser
  * susfs_open_redirect.c uses for its own node; it is a file-local static
@@ -60,13 +67,26 @@ static int inject_scope_split_ws(char *buf, char **argv, int max)
 
 static int inject_scope_proc_show(struct seq_file *m, void *v)
 {
-	char list[INJECT_SCOPE_CMD_MAX];
+	char *list;
 	int n;
 
-	n = susfs_inject_scope_snapshot(list, sizeof(list));
+	/* On the heap, not on the stack - see INJECT_SCOPE_CMD_MAX. */
+	list = kmalloc(INJECT_SCOPE_CMD_MAX, GFP_KERNEL);
+	if (!list) {
+		/* The state of the switch is still worth answering with: a reader
+		 * that cannot get the list still learns whether the restriction is
+		 * on. */
+		seq_printf(m, "enabled=%d\n", susfs_inject_scope_enabled() ? 1 : 0);
+		seq_printf(m, "count=0\n");
+		seq_printf(m, "uids=\n");
+		return 0;
+	}
+
+	n = susfs_inject_scope_snapshot(list, INJECT_SCOPE_CMD_MAX);
 	seq_printf(m, "enabled=%d\n", susfs_inject_scope_enabled() ? 1 : 0);
 	seq_printf(m, "count=%d\n", n);
 	seq_printf(m, "uids=%s\n", list);
+	kfree(list);
 	return 0;
 }
 
@@ -83,7 +103,7 @@ static int inject_scope_proc_open(struct inode *inode, struct file *file)
 static ssize_t inject_scope_proc_write(struct file *file, const char __user *buf,
 				       size_t len, loff_t *off)
 {
-	char cmd[INJECT_SCOPE_CMD_MAX];
+	char *cmd;
 	char *argv[4];
 	int argc, err;
 
@@ -92,15 +112,26 @@ static ssize_t inject_scope_proc_write(struct file *file, const char __user *buf
 	if (!susfs_control_visible())
 		return -ENOENT;
 
-	if (len >= sizeof(cmd))
-		len = sizeof(cmd) - 1;
-	if (copy_from_user(cmd, buf, len))
+	/* A command longer than the buffer is refused rather than cut short: a
+	 * truncated uid list would apply a list nobody asked for. */
+	if (len >= INJECT_SCOPE_CMD_MAX)
+		return -E2BIG;
+
+	/* On the heap, not on the stack - see INJECT_SCOPE_CMD_MAX. */
+	cmd = kmalloc(INJECT_SCOPE_CMD_MAX, GFP_KERNEL);
+	if (!cmd)
+		return -ENOMEM;
+	if (copy_from_user(cmd, buf, len)) {
+		kfree(cmd);
 		return -EFAULT;
+	}
 	cmd[len] = 0;
 
 	argc = inject_scope_split_ws(cmd, argv, 4);
-	if (argc == 0)
+	if (argc == 0) {
+		kfree(cmd);
 		return len;
+	}
 
 	err = -EINVAL;
 	if (!strcmp(argv[0], "set") && argc == 2) {
@@ -132,6 +163,7 @@ static ssize_t inject_scope_proc_write(struct file *file, const char __user *buf
 		}
 	}
 
+	kfree(cmd);
 	if (err) {
 		pr_warn("inject_scope proc write '%s' -> err %d\n", argv[0], err);
 		return err;

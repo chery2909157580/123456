@@ -15,12 +15,12 @@
  * (user 1) are the same app and must not need two entries. */
 #define SUSFS_INJECT_SCOPE_BITS	100000
 
-/* Longest UID list the set parser accepts.  Small on purpose: the parser works
- * on a stack copy of the string, and a kernel stack is 16 KiB - the bitmap
- * alone is already 12.5 KiB, so the string buffer has to stay small.  A longer
- * list is rejected rather than truncated, so the caller is never left guessing
- * what was applied. */
-#define SUSFS_INJECT_SCOPE_LIST_MAX	1024
+/* Longest UID list the set parser accepts, in characters.  The parser works on
+ * a heap copy of the string, so this limit is about the size of a list and not
+ * about the stack: the set holds up to 1024 uids, and those with a separator
+ * each need about 7 KiB.  A longer list is rejected rather than truncated, so
+ * the caller is never left guessing what was applied. */
+#define SUSFS_INJECT_SCOPE_LIST_MAX	8192
 
 /* Whether the open_redirect rules are restricted to this set at all.
  *
