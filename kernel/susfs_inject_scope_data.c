@@ -110,6 +110,10 @@ bool susfs_inject_scope_contains(uid_t uid)
 
 	appid = inject_scope_appid(uid);
 	cur = READ_ONCE(inject_scope_cur);
+	/* Pair with the writer's smp_wmb(): on a weakly ordered CPU the new index
+	 * becoming visible is not by itself proof that the bitmap it names has
+	 * finished being copied. */
+	smp_rmb();
 	bits = READ_ONCE(inject_scope_buf[cur & 1]);
 	if (!bits)
 		return false;
@@ -117,78 +121,101 @@ bool susfs_inject_scope_contains(uid_t uid)
 	return test_bit(appid, bits) ? true : false;
 }
 
+/* The published bitmap, or NULL when data_init() failed and there is no set.
+ * Called with the lock held. */
+static inline const unsigned long *inject_scope_current_locked(void)
+{
+	return inject_scope_buf[inject_scope_cur & 1];
+}
+
 /* Publish a copy of the given bitmap under the lock, then swap.  The caller
  * holds the lock.  The source may be the currently published buffer (for the
- * add/del paths) or a scratch buffer (for the set path). */
-static void inject_scope_publish_locked(const unsigned long *src)
+ * add/del paths) or a scratch buffer (for the set path).
+ *
+ * -ENOMEM when the bitmaps were never allocated: a writer must learn that its
+ * command did nothing instead of being told it succeeded. */
+static int inject_scope_publish_locked(const unsigned long *src)
 {
 	unsigned int cur = inject_scope_cur;
 	unsigned long *dst = inject_scope_buf[(cur + 1) & 1];
 
 	if (!dst)
-		return;
+		return -ENOMEM;
 	memcpy(dst, src, INJECT_SCOPE_WORDS * sizeof(unsigned long));
 	/* The new bitmap is complete before the index that points at it is
 	 * published. */
 	smp_wmb();
 	WRITE_ONCE(inject_scope_cur, cur + 1);
+	return 0;
 }
 
 int susfs_inject_scope_add(uid_t uid)
 {
 	unsigned long *snapshot;
+	const unsigned long *cur;
 	u32 appid = inject_scope_appid(uid);
+	int err;
 
 	snapshot = kzalloc(INJECT_SCOPE_WORDS * sizeof(unsigned long), GFP_KERNEL);
 	if (!snapshot)
 		return -ENOMEM;
 
 	spin_lock(&inject_scope_lock);
-	memcpy(snapshot, inject_scope_buf[inject_scope_cur & 1],
-	       INJECT_SCOPE_WORDS * sizeof(unsigned long));
-	set_bit(appid, snapshot);
-	inject_scope_publish_locked(snapshot);
+	cur = inject_scope_current_locked();
+	if (!cur) {
+		err = -ENOMEM;
+	} else {
+		memcpy(snapshot, cur, INJECT_SCOPE_WORDS * sizeof(unsigned long));
+		set_bit(appid, snapshot);
+		err = inject_scope_publish_locked(snapshot);
+	}
 	spin_unlock(&inject_scope_lock);
 
 	kfree(snapshot);
-	return 0;
+	return err;
 }
 
 int susfs_inject_scope_del(uid_t uid)
 {
 	unsigned long *snapshot;
+	const unsigned long *cur;
 	u32 appid = inject_scope_appid(uid);
+	int err;
 
 	snapshot = kzalloc(INJECT_SCOPE_WORDS * sizeof(unsigned long), GFP_KERNEL);
 	if (!snapshot)
 		return -ENOMEM;
 
 	spin_lock(&inject_scope_lock);
-	memcpy(snapshot, inject_scope_buf[inject_scope_cur & 1],
-	       INJECT_SCOPE_WORDS * sizeof(unsigned long));
-	clear_bit(appid, snapshot);
-	inject_scope_publish_locked(snapshot);
+	cur = inject_scope_current_locked();
+	if (!cur) {
+		err = -ENOMEM;
+	} else {
+		memcpy(snapshot, cur, INJECT_SCOPE_WORDS * sizeof(unsigned long));
+		clear_bit(appid, snapshot);
+		err = inject_scope_publish_locked(snapshot);
+	}
 	spin_unlock(&inject_scope_lock);
 
 	kfree(snapshot);
-	return 0;
+	return err;
 }
 
 int susfs_inject_scope_clear(void)
 {
 	unsigned long *snapshot;
+	int err;
 
 	snapshot = kzalloc(INJECT_SCOPE_WORDS * sizeof(unsigned long), GFP_KERNEL);
 	if (!snapshot)
 		return -ENOMEM;
 
 	spin_lock(&inject_scope_lock);
-	bitmap_zero(snapshot, SUSFS_INJECT_SCOPE_BITS);
-	inject_scope_publish_locked(snapshot);
+	err = inject_scope_publish_locked(snapshot);
 	spin_unlock(&inject_scope_lock);
 
 	kfree(snapshot);
-	return 0;
+	return err;
 }
 
 /* Parse a comma separated list of uids: "10123,10124,10125".  An empty string
@@ -259,7 +286,7 @@ int susfs_inject_scope_set_from_string(const char *s)
 
 	if (!err) {
 		spin_lock(&inject_scope_lock);
-		inject_scope_publish_locked(newset);
+		err = inject_scope_publish_locked(newset);
 		spin_unlock(&inject_scope_lock);
 	}
 
@@ -271,6 +298,7 @@ int susfs_inject_scope_set_from_string(const char *s)
 int susfs_inject_scope_snapshot(char *buf, int buflen)
 {
 	unsigned long *snapshot;
+	const unsigned long *cur;
 	int n = 0;
 	int off = 0;
 	u32 appid;
@@ -283,28 +311,34 @@ int susfs_inject_scope_snapshot(char *buf, int buflen)
 		return 0;
 
 	/* The copy is what the reader formats from; the lock only keeps the copy
-	 * consistent against a concurrent writer. */
+	 * consistent against a concurrent writer.  An allocation failure at init
+	 * leaves no bitmap at all - report an empty set, never memcpy from NULL. */
 	spin_lock(&inject_scope_lock);
-	memcpy(snapshot, inject_scope_buf[inject_scope_cur & 1],
-	       INJECT_SCOPE_WORDS * sizeof(unsigned long));
+	cur = inject_scope_current_locked();
+	if (cur)
+		memcpy(snapshot, cur, INJECT_SCOPE_WORDS * sizeof(unsigned long));
 	spin_unlock(&inject_scope_lock);
 
 	for (appid = 0; appid < SUSFS_INJECT_SCOPE_BITS; appid++) {
+		char num[12];
+		int nlen;
+
 		if (!test_bit(appid, snapshot))
 			continue;
-		if (off >= buflen - 1)
+		nlen = scnprintf(num, sizeof(num), "%u", appid);
+		/* Check the whole entry - separator, digits and the final NUL -
+		 * before writing any of it.  Writing the separator first and
+		 * formatting into the remainder used to count an app id that did
+		 * not fit, so count= and uids= disagreed at the buffer edge. */
+		if (off + nlen + (off ? 1 : 0) >= buflen)
 			break;
 		if (off)
 			buf[off++] = ',';
-		off += scnprintf(buf + off, buflen - off, "%u", appid);
-		if (off >= buflen)
-			break;
+		memcpy(buf + off, num, nlen);
+		off += nlen;
 		n++;
 	}
-	if (off < buflen)
-		buf[off] = 0;
-	else
-		buf[buflen - 1] = 0;
+	buf[off] = 0;
 
 	kfree(snapshot);
 	return n;

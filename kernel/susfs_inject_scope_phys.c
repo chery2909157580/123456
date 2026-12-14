@@ -33,9 +33,8 @@
 #include "susfs_log.h"
 #include "susfs_main_data.h"	/* susfs_expose_proc */
 
-/* Long enough for a whole uid list: the set holds up to 1024 uids and those
- * with a separator each need about 7 KiB, so the parser's own limit plus room
- * for the command word is what this has to cover.
+/* Long enough for a whole uid list: the parser accepts up to 8 KiB of uids
+ * and the command word needs a few bytes more.
  *
  * The buffer is NOT on the stack.  A kernel stack is 16 KiB, and the 6.1+
  * kernels refuse a stack frame larger than 2 KiB with -Werror=frame-larger-than,
