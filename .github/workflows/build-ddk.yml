@@ -216,7 +216,23 @@ jobs:
           # One line on purpose: trailing backslashes followed by a blank line ended the shell continuation, so this used to
           # run `make -C $KDIR M=.../kernel` with no ARCH/CC/LLVM and no `modules` target, silently depending on the image's
           # exported ARCH/LLVM.  -k (keep going) so one broken object does not hide every later one; it still exits nonzero.
-          make -k -C "$KDIR" M="$PWD/kernel" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 modules -j"$(nproc)" 2>&1 | tee build.log
+          set +e
+          make -k -C "$KDIR" M="$PWD/kernel" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 modules -j"$(nproc)" > build.log 2>&1
+          rc=$?
+          set -e
+          # The compiler's own words go into the job summary, where they are readable
+          # without the repository's admin rights (the job log endpoint needs them).
+          {
+            echo "### build output (exit $rc)"
+            echo
+            echo '```'
+            grep -nE "error|Error|No rule to make|undefined reference|fatal error" build.log | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          if [ "$rc" != 0 ]; then
+            cat build.log
+            exit "$rc"
+          fi
           ls -la kernel/susfs_guard_lkm.ko
           file kernel/susfs_guard_lkm.ko
 
