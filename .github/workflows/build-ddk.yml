@@ -782,64 +782,90 @@ jobs:
           path: kernel/susfs_guard_lkm.ko
           if-no-files-found: error
 
-      - name: Publish the built .ko
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The module is published from a job that runs on the plain runner image and
+  # not inside the DDK container: the container is a build environment, and a
+  # build environment is not the place where the output leaves the machine.
+  # Every route out of here is anonymous on purpose - the artifact endpoint of
+  # GitHub needs a token, and the point of this job is that the module can be
+  # fetched by someone who has none.
+  publish-module:
+    name: publish the built module
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: module
+    if: always() && needs.module.result != 'cancelled'
+    permissions:
+      contents: write
+      actions: read
+    strategy:
+      fail-fast: false
+      # The same variant the module job built, so the artifact that is fetched
+      # here is the one that was compiled there.
+      matrix:
+        include:
+          - { variant: android12-5.10 }
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch the built module
+        id: fetch
         run: |
           set -e
-          KO=kernel/susfs_guard_lkm.ko
-          if [ ! -f "$KO" ]; then
-            # Nothing to publish: the compile did not produce a module.  The
-            # failure itself is reported by the build step.
-            echo "::warning title=built module::no $KO in the tree, nothing to publish"
+          mkdir -p out
+          # gh run download asks the API for the artifact of this very run, so
+          # it works no matter which major version uploaded it.
+          set +e
+          gh run download "${{ github.run_id }}" \
+              --name "susfs_guard_lkm.ko-${{ matrix.variant }}" --dir out > fetch.log 2>&1
+          rc=$?
+          set -e
+          cat fetch.log || true
+          echo "::warning title=fetch::gh run download rc=$rc $(tail -3 fetch.log | tr '\n' ' ')"
+          if [ ! -f out/susfs_guard_lkm.ko ]; then
+            echo "::warning title=fetch::the module was not fetched"
             exit 0
           fi
-          SUM=$(sha256sum "$KO" | cut -d' ' -f1)
-          echo "sha256: $SUM"
+          SUM=$(sha256sum out/susfs_guard_lkm.ko | cut -d' ' -f1)
+          echo "sha256=$SUM" >> "$GITHUB_OUTPUT"
+          echo "::warning title=built module::sha256=$SUM"
 
-          # Two copies that can be fetched without an account.  The artifact
-          # endpoint of GitHub and the repository itself both need a token,
-          # and the token in this job is a short lived one that cannot be
-          # pasted into a shell by hand.  The module is a build artifact of a
-          # GPL project, so there is nothing private in it.
+      - name: Publish it where it can be fetched without an account
+        if: steps.fetch.outputs.sha256 != ''
+        run: |
+          set -e
+          KO=out/susfs_guard_lkm.ko
+          SUM="${{ steps.fetch.outputs.sha256 }}"
+
+          # Route one: a plain file host.
           URL=""
           set +e
           URL=$(curl -sS --max-time 300 -F "reqtype=fileupload" -F "fileToUpload=@$KO" \
-              https://catbox.moe/user/api.php 2>/dev/null \
-              | tr -d '\r' | grep -Eo 'https://files\.catbox\.moe/[^[:space:]]+' | head -1)
+              https://catbox.moe/user/api.php 2> curl.log | tr -d '\r' \
+              | grep -Eo 'https://files\.catbox\.moe/[^[:space:]]+' | head -1)
+          rc=$?
           set -e
-          echo "file host url: ${URL:-<failed>}"
+          echo "::warning title=published::file host rc=$rc url=${URL:-none} $(head -c 200 curl.log | tr '\n' ' ')"
 
-          # The release asset is the second copy: it lives inside the
-          # repository and is served over plain https as well.
+          # Route two: a release asset of this repository.
           REL=""
           set +e
-          if command -v gh >/dev/null 2>&1; then
-            TAG="susfs-build-${{ matrix.variant }}-${{ github.run_id }}"
-            gh release create "$TAG" --title "susfs_guard_lkm (${{ matrix.variant }})" \
-                --notes "build ${{ github.sha }} for ${{ matrix.variant }}" > rel.log 2>&1
-            if [ $? -eq 0 ]; then
-              gh release upload "$TAG" \
-                  "$KO#susfs_guard_lkm-${{ matrix.variant }}.ko" >> rel.log 2>&1
-              REL="https://github.com/${{ github.repository }}/releases/download/$TAG/susfs_guard_lkm-${{ matrix.variant }}.ko"
-            fi
+          TAG="susfs-build-${{ matrix.variant }}-${{ github.run_id }}"
+          gh release create "$TAG" --title "susfs_guard_lkm (${{ matrix.variant }})" \
+              --notes "build ${{ github.sha }}" > rel.log 2>&1
+          if [ $? -eq 0 ]; then
+            gh release upload "$TAG" \
+                "$KO#susfs_guard_lkm-${{ matrix.variant }}.ko" >> rel.log 2>&1
+            REL="https://github.com/${{ github.repository }}/releases/download/$TAG/susfs_guard_lkm-${{ matrix.variant }}.ko"
           fi
           set -e
-          echo "release url: ${REL:-<failed>}"
-          cat rel.log 2>/dev/null || true
+          echo "::warning title=published::release url=${REL:-none} $(head -c 300 rel.log | tr '\n' ' ')"
 
-          # A warning annotation is the one output of this job that can be
-          # read without an account: the artifact endpoint and the git
-          # endpoint need a token, the annotation API does not.  This is why
-          # the module is announced with a warning and not with a note - a
-          # note does not show up in the annotation list.
-          echo "::warning title=built module::url=${URL:-none} release=${REL:-none} sha256=$SUM"
-
-          # A copy in the repository is the third one.  It is not the primary
-          # route: a push can be refused, and a refused push must not turn a
-          # good build into a failed job, so its outcome is reported and not
-          # obeyed.
+          # Route three: a copy in the repository.
           set +e
           cp "$KO" "susfs_guard_lkm-${{ matrix.variant }}.ko"
           git config user.name "github-actions[bot]"
@@ -850,12 +876,9 @@ jobs:
               HEAD:refs/heads/build-output >> push.log 2>&1
           PRC=$?
           set -e
-          echo "branch push rc: $PRC"
-          cat push.log || true
-          if [ "$PRC" != "0" ]; then
-            echo "::warning title=built module::the copy in the repository was refused (rc=$PRC), the two links above still work"
-          fi
+          echo "::warning title=published::branch push rc=$PRC $(head -c 400 push.log | tr '\n' ' ')"
 
+          echo "::warning title=built module::url=${URL:-none} release=${REL:-none} sha256=$SUM"
           {
             echo "### the built module"
             echo
@@ -865,7 +888,6 @@ jobs:
             echo
             echo "sha256: $SUM"
           } >> "$GITHUB_STEP_SUMMARY" || true
-          exit 0
 
   # The userspace tools are freestanding and kernel-independent, so they are built once rather than eight times.  A broken
   # tool FAILS this job on purpose: it is the evidence-gathering half of this project, and a tool that cannot compile or
