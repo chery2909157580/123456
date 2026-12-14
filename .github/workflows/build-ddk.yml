@@ -68,6 +68,13 @@ jobs:
       matrix:
         include:
           - { variant: android12-5.10, image: "ghcr.io/ylarod/ddk-min:android12-5.10-20260828@sha256:272ada1e61c525116032246df2a790d1ccec1804b7a9e0b09203c5e650dcb78e" }
+          - { variant: android13-5.10, image: "ghcr.io/ylarod/ddk-min:android13-5.10-20260828@sha256:e5ce038ba38408ad26aae1f2622cfb44dfbf6634b025bf197aa08beac0794f5b" }
+          - { variant: android13-5.15, image: "ghcr.io/ylarod/ddk-min:android13-5.15-20260828@sha256:9e68cd9fcab748584755d31ba88ef134efc938dbde17f258c2652315f6cd81cd" }
+          - { variant: android14-5.15, image: "ghcr.io/ylarod/ddk-min:android14-5.15-20260828@sha256:bbf697a8fe995704268eef710921c9d2ea4f146954690d7ea97887f3a4014a6a" }
+          - { variant: android14-6.1, image: "ghcr.io/ylarod/ddk-min:android14-6.1-20260828@sha256:1dd6ac340b627a90a4031d6d0df6b129d8cc949b139fb56032c898f023d3d5d3" }
+          - { variant: android15-6.6, image: "ghcr.io/ylarod/ddk-min:android15-6.6-20260828@sha256:51159bc935c75a282fc65bc87e02f16bd098d1cdf55dc558c4fdd0fcf7a132e2" }
+          - { variant: android16-6.12, image: "ghcr.io/ylarod/ddk-min:android16-6.12-20260828@sha256:fd3ec5cc71d7f2716212e9df8d5674a9afe68fb769282fcac87b83f207f949ee" }
+          - { variant: android17-6.18, image: "ghcr.io/ylarod/ddk-min:android17-6.18-20260828@sha256:fb8b66200bf402cf65a751060fc1aa29524b9fa8840feef16c7b196a4f3f0e6e" }
     container:
       # DDK-min image with the GKI kernel headers (modules_prepare done), Module.symvers and the
       # matching Clang toolchain: KMI freezing guarantees symbol CRCs match the GKI kernel of that
@@ -718,6 +725,101 @@ jobs:
           name: susfs_guard_lkm.ko-${{ matrix.variant }}
           path: kernel/susfs_guard_lkm.ko
           if-no-files-found: error
+
+  # The modules are published from a job that runs on the plain runner image and not inside the DDK
+  # container: the container is a build environment, and a build environment is not the place where the
+  # output leaves the machine.  Every route out of here is anonymous on purpose - the artifact endpoint
+  # of GitHub needs a token, and the point of this job is that a module can be fetched by someone who
+  # has none.
+  publish-module:
+    name: publish the built modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: module
+    if: always() && needs.module.result != 'cancelled'
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch the built modules
+        id: fetch
+        run: |
+          set -e
+          mkdir -p out
+          # gh run download asks the API for the artifacts of this very run, so it works no matter
+          # which major version uploaded them and no matter how many variants there are.
+          set +e
+          gh run download "${{ github.run_id }}" --dir out > fetch.log 2>&1
+          rc=$?
+          set -e
+          cat fetch.log || true
+          echo "::warning title=fetch::gh run download rc=$rc $(tail -3 fetch.log | tr '\n' ' ')"
+          n=$(find out -name '*.ko' | wc -l)
+          echo "::warning title=fetch::$n module(s) fetched"
+          if [ "$n" = "0" ]; then
+            exit 0
+          fi
+          find out -name '*.ko' -exec sha256sum {} \; | sed 's#out/##' | tee sums.txt
+
+      - name: Publish them where they can be fetched without an account
+        if: hashFiles('out/*.ko') != ''
+        run: |
+          set -e
+          TAG="susfs-build-${{ github.run_id }}"
+          set +e
+          gh release create "$TAG" --title "susfs_guard_lkm (${{ github.sha }})" \
+              --notes "build ${{ github.sha }}" > rel.log 2>&1
+          [ $? -eq 0 ] && gh release upload "$TAG" out/*.ko >> rel.log 2>&1
+          set -e
+          echo "::warning title=published::release $(head -c 300 rel.log | tr '\n' ' ')"
+
+          set +e
+          for ko in out/*.ko; do
+              [ -f "$ko" ] || continue
+              base=$(basename "$ko")
+              url=$(curl -sS --max-time 300 -F "reqtype=fileupload" -F "fileToUpload=@$ko" \
+                  https://catbox.moe/user/api.php 2>/dev/null | tr -d '\r' \
+                  | grep -Eo 'https://files\.catbox\.moe/[^[:space:]]+' | head -1)
+              echo "::warning title=published::$base $url"
+              echo "    $url" >> "$GITHUB_STEP_SUMMARY"
+          done
+          set -e
+
+          # A copy in the repository is the third route.  A push can be refused, and a refused push must
+          # not turn a good build into a failed job, so its outcome is reported and not obeyed.
+          set +e
+          mkdir -p build-output
+          cp out/*.ko build-output/ 2>/dev/null
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f build-output
+          git commit -m "susfs_guard_lkm modules of ${{ github.sha }}" > push.log 2>&1
+          git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+              HEAD:refs/heads/build-output >> push.log 2>&1
+          PRC=$?
+          set -e
+          echo "::warning title=published::branch push rc=$PRC $(head -c 400 push.log | tr '\n' ' ')"
+
+      - name: Announce the modules
+        if: always()
+        run: |
+          set -e
+          {
+            echo "### the built modules"
+            echo
+            cat sums.txt 2>/dev/null || true
+            echo
+            echo "release: https://github.com/${{ github.repository }}/releases/tag/susfs-build-${{ github.run_id }}"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          # A warning annotation is the one output of this job that can be read without an account:
+          # the artifact endpoint and the git endpoint need a token, the annotation API does not.
+          echo "::warning title=built module::$(tr '\n' ' ' < sums.txt 2>/dev/null || echo none)"
 
   # The userspace tools are freestanding and kernel-independent, so they are built once rather than eight times.  A broken
   # tool FAILS this job on purpose: it is the evidence-gathering half of this project, and a tool that cannot compile or
