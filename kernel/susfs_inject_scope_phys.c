@@ -163,11 +163,17 @@ static ssize_t inject_scope_proc_write(struct file *file, const char __user *buf
 		}
 	}
 
-	kfree(cmd);
 	if (err) {
-		pr_warn("inject_scope proc write '%s' -> err %d\n", argv[0], err);
+		/* The command word is bounded in the log.  The node is writable by
+		 * everyone the control gate lets through, and an unbounded string
+		 * here would be a way to fill the kernel log with one write.
+		 *
+		 * It is read before the buffer is freed: argv points into it. */
+		pr_warn("inject_scope proc write '%.32s' -> err %d\n", argv[0], err);
+		kfree(cmd);
 		return err;
 	}
+	kfree(cmd);
 	return len;
 }
 
