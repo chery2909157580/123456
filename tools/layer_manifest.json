@@ -916,6 +916,46 @@
       "layer": "D",
       "phase": 18,
       "budget": 0
+    },
+    "kernel/susfs_inject_scope.c": {
+      "layer": "F",
+      "phase": 11,
+      "budget": 0,
+      "allowed_includes": [],
+      "allowed_symbols": []
+    },
+    "kernel/susfs_inject_scope.h": {
+      "layer": "F",
+      "phase": 11,
+      "budget": 0
+    },
+    "kernel/susfs_inject_scope_data.c": {
+      "layer": "D",
+      "phase": 11,
+      "budget": 0,
+      "allowed_includes": [],
+      "allowed_symbols": []
+    },
+    "kernel/susfs_inject_scope_data.h": {
+      "layer": "D",
+      "phase": 11,
+      "budget": 0,
+      "allowed_includes": [],
+      "allowed_symbols": []
+    },
+    "kernel/susfs_inject_scope_phys.c": {
+      "layer": "P",
+      "phase": 11,
+      "budget": 0,
+      "allowed_includes": [],
+      "allowed_symbols": []
+    },
+    "kernel/susfs_inject_scope_phys.h": {
+      "layer": "P",
+      "phase": 11,
+      "budget": 0,
+      "allowed_includes": [],
+      "allowed_symbols": []
     }
   },
   "header_contract": {
@@ -981,7 +1021,10 @@
       "sus_mount_identity_logic.h",
       "sus_mount_identity_view.h",
       "sus_mount_identity_data.h",
-      "sus_mount_identity_values.h"
+      "sus_mount_identity_values.h",
+      "susfs_inject_scope.h",
+      "susfs_inject_scope_data.h",
+      "susfs_inject_scope_phys.h"
     ]
   }
 }

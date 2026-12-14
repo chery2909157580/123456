@@ -14,6 +14,7 @@
 #include "ksu_allow_gate.h"	/* susfs_ksu_allow_kind: whether ksu_file applies at all */
 #include "patch_memory.h"	/* ksu_patch_memory_init(): the flush helper's name differs per kernel */
 #include "susfs_enable_log.h"
+#include "susfs_inject_scope.h"
 #include "susfs_log.h"
 #include "ksu_umount_gate.h"
 #include "ksu_allow_gate.h"	/* KernelSU's allow predicate: the control-node gate */
@@ -108,6 +109,7 @@ enum susfs_layer_id {
     SUSFS_L_SUS_MOUNT,
     SUSFS_L_CMDLINE,
     SUSFS_L_OPEN_REDIRECT,
+    SUSFS_L_INJECT_SCOPE,
     SUSFS_L_ENABLE_LOG,
     SUSFS_L_AVC_SPOOF,
     SUSFS_L_SUPERCALL,
@@ -162,6 +164,11 @@ static struct susfs_layer {
     { "sus_mount",	susfs_sus_mount_init,		susfs_sus_mount_exit,	false, SUSFS_FEAT_SUS_MOUNT },
     { "cmdline",	susfs_spoof_cmdline_init,	susfs_spoof_cmdline_exit, false, SUSFS_FEAT_SPOOF_CMDLINE },
     { "open_redirect",	susfs_open_redirect_init,	susfs_open_redirect_exit, false, SUSFS_FEAT_OPEN_REDIRECT },
+    /* After open_redirect, whose uid_scheme gate consumes the set.  NOT fatal: the set is
+     * optional - without the node the open_redirect rules keep answering from the umount
+     * gate, which is the stock behaviour, so a failure here costs the restriction and
+     * nothing else. */
+    { "inject_scope",	susfs_inject_scope_init,	susfs_inject_scope_exit, false, -1 },
     { "enable_log",	susfs_enable_log_init,		susfs_enable_log_exit,	false, SUSFS_FEAT_ENABLE_LOG },
     { "avc_spoof",	susfs_avc_spoof_init,		susfs_avc_spoof_exit,	false, SUSFS_FEAT_AVC_SPOOF },
     { "supercall",	susfs_supercall_init,		susfs_supercall_exit,	false, -1 },
@@ -177,7 +184,8 @@ static struct susfs_layer {
  * comments in sync whenever a layer is inserted):
  *   1 fp_hook   2 ksu_umount_gate  3 ksu_allow_gate  4 lsm_hook   5 sus_path
  *   6 create_gate  7 opath  8 dirent  9 uname  10 kstat  11 sus_map  12 sus_mount
- *   13 cmdline  14 open_redirect  15 enable_log  16 avc_spoof  17 supercall  18 hide_syms
+ *   13 cmdline  14 open_redirect  15 inject_scope  16 enable_log  17 avc_spoof
+ *   18 supercall  19 hide_syms
  */
 static int fail_layer;
 module_param_named(fail_layer, fail_layer, int, 0644);
@@ -220,6 +228,7 @@ static const struct {
     { SUSFS_L_SUS_MOUNT, false },
     { SUSFS_L_CMDLINE, false },
     { SUSFS_L_OPEN_REDIRECT, false },
+    { SUSFS_L_INJECT_SCOPE, false },
     { SUSFS_L_ENABLE_LOG, false },
     { SUSFS_L_AVC_SPOOF, false },
     { SUSFS_L_SUPERCALL, true },

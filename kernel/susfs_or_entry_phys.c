@@ -38,6 +38,39 @@ struct susfs_open_how {
 #include "susfs_open_view.h"
 #include "susfs_or_entry.h"
 #include "ksu_umount_gate.h"
+#include "susfs_inject_scope_data.h"
+
+/* The two uid_scheme predicates the open_redirect rules are gated by, with the
+ * inject-scope restriction applied.
+ *
+ * Stock behaviour: scheme 3 asks KernelSU whether it would umount for this
+ * uid, scheme 4 asks the same question without the app-uid half
+ * (ksu_umount_gate.h).
+ *
+ * With the restriction on (the /proc/susfs_inject_scope node), the scope IS
+ * the set of uids the rules apply to: the umount answer is not consulted at
+ * all, so a uid outside the scope is not redirected whatever its umount state
+ * is, and a uid inside it is redirected whether or not KernelSU would umount
+ * for it.
+ *
+ * The scope deliberately does NOT feed the other hiding features (sus_path,
+ * sus_kstat, sus_map): those keep answering from the umount gate, so putting
+ * an app in this set grants it nothing beyond the open_redirect rules.  That
+ * separation is the whole point of the interface - the umount list is a root
+ * permission decision and is left exactly as it was. */
+static bool or_caller_is_umounted_app(void)
+{
+	if (susfs_inject_scope_enabled())
+		return susfs_inject_scope_contains(current_uid().val);
+	return susfs_is_current_proc_umounted_app();
+}
+
+static bool or_caller_is_umounted(void)
+{
+	if (susfs_inject_scope_enabled())
+		return susfs_inject_scope_contains(current_uid().val);
+	return susfs_is_current_proc_umounted();
+}
 
 /* Indirect call into the kernel for the one notification the skipped syscall
  * would have sent, so it sits in a __nocfi noinline function like every other
@@ -386,8 +419,8 @@ __nocfi noinline long susfs_or_entry_redirect(const struct pt_regs *regs, int ki
 	strscpy(ov.redirected, rf.redirected, sizeof(ov.redirected));
 	ov.caller_uid = current_uid().val;
 	ov.caller_in_su_domain = susfs_open_redirect_in_su_domain();
-	ov.caller_is_umounted_app = susfs_is_current_proc_umounted_app();
-	ov.caller_is_umounted = susfs_is_current_proc_umounted();
+	ov.caller_is_umounted_app = or_caller_is_umounted_app();
+	ov.caller_is_umounted = or_caller_is_umounted();
 	if (susfs_open_decide_core(&ov) == SUSFS_OPEN_PASS)
 		return SUSFS_OR_ENTRY_PASS;
 	strscpy(target, ov.redirected, sizeof(target));
