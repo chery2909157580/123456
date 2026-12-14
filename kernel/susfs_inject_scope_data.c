@@ -20,6 +20,7 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/bitmap.h>	/* set_bit(), clear_bit(), test_bit(), bitmap_zero() */
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>

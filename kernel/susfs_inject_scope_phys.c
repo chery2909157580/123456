@@ -25,10 +25,12 @@
 #include <linux/uaccess.h>
 #include <linux/kstrtox.h>	/* kstrtol() */
 
+#include "ksu_allow_gate.h"	/* susfs_control_visible() */
 #include "susfs_control.h"
 #include "susfs_inject_scope_data.h"
 #include "susfs_inject_scope_phys.h"
 #include "susfs_log.h"
+#include "susfs_main_data.h"	/* susfs_expose_proc */
 
 /* Long enough for a list of app ids; a longer list is rejected rather than
  * truncated, so the caller is never left guessing what was applied. */
