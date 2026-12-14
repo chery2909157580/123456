@@ -216,9 +216,17 @@ jobs:
           # One line on purpose: trailing backslashes followed by a blank line ended the shell continuation, so this used to
           # run `make -C $KDIR M=.../kernel` with no ARCH/CC/LLVM and no `modules` target, silently depending on the image's
           # exported ARCH/LLVM.  -k (keep going) so one broken object does not hide every later one; it still exits nonzero.
-          make -k -C "$KDIR" M="$PWD/kernel" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 modules -j"$(nproc)"
+          make -k -C "$KDIR" M="$PWD/kernel" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 modules -j"$(nproc)" 2>&1 | tee build.log
           ls -la kernel/susfs_guard_lkm.ko
           file kernel/susfs_guard_lkm.ko
+
+      - name: Upload build log (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.variant }}
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Verify sections (__versions / .BTF / cfi)
         run: |
