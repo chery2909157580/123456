@@ -244,6 +244,11 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY" || true
           if [ "$rc" != 0 ]; then
             cat build.log
+            # The compiler's own words go into an annotation, because the
+            # annotation endpoint is the only one of the three that can be
+            # read without an account: the job log needs admin rights and the
+            # artifact download needs a token.
+            echo "::warning title=build failed::$(grep -nE 'error|Error|No rule to make|undefined reference' build.log | head -14 | tr '\n' ' ' | cut -c1-900)"
             exit "$rc"
           fi
           ls -la kernel/susfs_guard_lkm.ko
@@ -284,7 +289,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f build-report.md
           git commit -m "build diagnostics for ${{ matrix.variant }}" || echo "commit skipped (nothing new)"
-          git push origin HEAD:refs/heads/build-diagnostics || {
+          git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+              HEAD:refs/heads/build-diagnostics || {
             echo "::error::could not push the build report"
             git remote -v || true
             exit 1
