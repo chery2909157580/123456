@@ -60,6 +60,12 @@ jobs:
     name: module (${{ matrix.variant }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # The workflow default is contents: read; this job needs to publish a
+    # build report on a branch when the compile fails, so that the compiler's
+    # own words can be read without the repository's admin rights (the job log
+    # endpoint needs them and the artifact download needs a token).
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       # Pinned by digest, not by the date tag: a tag is mutable, and for a project whose output is
@@ -246,14 +252,13 @@ jobs:
 
       - name: Publish the compiler's diagnostics to a branch
         if: always() && failure()
-        permissions:
-          contents: write
         run: |
           set -e
           # The job log endpoint needs admin rights and the artifact download
           # needs a token, so the errors are published where they can be read
           # without either: a commit on a diagnostics branch.  The write
-          # permission is scoped to this step, not to the build.
+          # permission comes from this job's own permissions block (a step
+          # level one is not honoured by GitHub).
           {
             echo "### build output"
             echo
