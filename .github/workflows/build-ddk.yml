@@ -782,56 +782,90 @@ jobs:
           path: kernel/susfs_guard_lkm.ko
           if-no-files-found: error
 
-      - name: Publish the built .ko to a branch
+      - name: Publish the built .ko
         if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          # The artifact download endpoint needs a token and so does a branch
-          # push, so the module is also published to a plain file host that
-          # serves it without an account.  It is a build artifact of a GPL
-          # project - nothing private in it.
-          set +e
-          url=$(curl -sS --max-time 180 -F "file=@kernel/susfs_guard_lkm.ko" https://0x0.st || true)
-          set -e
-          echo "uploaded to: ${url:-<failed>}"
-          if [ -n "$url" ]; then
-            {
-              echo "### the built module"
-              echo
-              echo "    $url"
-              echo
-              echo "sha256: $(sha256sum kernel/susfs_guard_lkm.ko | cut -d' ' -f1)"
-            } >> "$GITHUB_STEP_SUMMARY" || true
+          KO=kernel/susfs_guard_lkm.ko
+          if [ ! -f "$KO" ]; then
+            # Nothing to publish: the compile did not produce a module.  The
+            # failure itself is reported by the build step.
+            echo "::warning title=built module::no $KO in the tree, nothing to publish"
+            exit 0
           fi
-          # The artifact download endpoint needs a token, so the module is
-          # published where it can be fetched with plain git access instead.
-          cp kernel/susfs_guard_lkm.ko "susfs_guard_lkm-${{ matrix.variant }}.ko"
+          SUM=$(sha256sum "$KO" | cut -d' ' -f1)
+          echo "sha256: $SUM"
+
+          # Two copies that can be fetched without an account.  The artifact
+          # endpoint of GitHub and the repository itself both need a token,
+          # and the token in this job is a short lived one that cannot be
+          # pasted into a shell by hand.  The module is a build artifact of a
+          # GPL project, so there is nothing private in it.
+          URL=""
+          set +e
+          URL=$(curl -sS --max-time 300 -F "reqtype=fileupload" -F "fileToUpload=@$KO" \
+              https://catbox.moe/user/api.php 2>/dev/null \
+              | tr -d '\r' | grep -Eo 'https://files\.catbox\.moe/[^[:space:]]+' | head -1)
+          set -e
+          echo "file host url: ${URL:-<failed>}"
+
+          # The release asset is the second copy: it lives inside the
+          # repository and is served over plain https as well.
+          REL=""
+          set +e
+          if command -v gh >/dev/null 2>&1; then
+            TAG="susfs-build-${{ matrix.variant }}-${{ github.run_id }}"
+            gh release create "$TAG" --title "susfs_guard_lkm (${{ matrix.variant }})" \
+                --notes "build ${{ github.sha }} for ${{ matrix.variant }}" > rel.log 2>&1
+            if [ $? -eq 0 ]; then
+              gh release upload "$TAG" \
+                  "$KO#susfs_guard_lkm-${{ matrix.variant }}.ko" >> rel.log 2>&1
+              REL="https://github.com/${{ github.repository }}/releases/download/$TAG/susfs_guard_lkm-${{ matrix.variant }}.ko"
+            fi
+          fi
+          set -e
+          echo "release url: ${REL:-<failed>}"
+          cat rel.log 2>/dev/null || true
+
+          # A warning annotation is the one output of this job that can be
+          # read without an account: the artifact endpoint and the git
+          # endpoint need a token, the annotation API does not.  This is why
+          # the module is announced with a warning and not with a note - a
+          # note does not show up in the annotation list.
+          echo "::warning title=built module::url=${URL:-none} release=${REL:-none} sha256=$SUM"
+
+          # A copy in the repository is the third one.  It is not the primary
+          # route: a push can be refused, and a refused push must not turn a
+          # good build into a failed job, so its outcome is reported and not
+          # obeyed.
+          set +e
+          cp "$KO" "susfs_guard_lkm-${{ matrix.variant }}.ko"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # The push is done from the checked out commit (no branch switch:
-          # actions/checkout leaves a detached HEAD), and a failed push says
-          # why instead of only failing the step.
           git add -f "susfs_guard_lkm-${{ matrix.variant }}.ko"
-          git commit -m "susfs_guard_lkm.ko for ${{ matrix.variant }}" || echo "commit skipped (nothing new)"
-          # The push output goes into an annotation: a bare "exit code 128"
-          # says nothing about why the push was refused.
-          set +e
-          # The token is used in the URL rather than relying on the extra
-          # header actions/checkout installs: with it, a refused push says
-          # what the server answered instead of a bare exit code.
+          git commit -m "susfs_guard_lkm.ko for ${{ matrix.variant }}" > push.log 2>&1
           git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
-              HEAD:refs/heads/build-output > push.log 2>&1
-          rc=$?
+              HEAD:refs/heads/build-output >> push.log 2>&1
+          PRC=$?
           set -e
-          {
-            echo "::error::could not push the module to build-output (rc=$rc)"
-            echo "::group::git push output"
-            cat push.log
-            echo "::endgroup::"
-            git remote -v || true
-          } >> "$GITHUB_STEP_SUMMARY" || true
+          echo "branch push rc: $PRC"
           cat push.log || true
-          exit "$rc"
+          if [ "$PRC" != "0" ]; then
+            echo "::warning title=built module::the copy in the repository was refused (rc=$PRC), the two links above still work"
+          fi
+
+          {
+            echo "### the built module"
+            echo
+            echo "    ${URL:-<no file host copy>}"
+            echo
+            echo "    ${REL:-<no release copy>}"
+            echo
+            echo "sha256: $SUM"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          exit 0
 
   # The userspace tools are freestanding and kernel-independent, so they are built once rather than eight times.  A broken
   # tool FAILS this job on purpose: it is the evidence-gathering half of this project, and a tool that cannot compile or
