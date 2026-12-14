@@ -796,12 +796,25 @@ jobs:
           # why instead of only failing the step.
           git add -f "susfs_guard_lkm-${{ matrix.variant }}.ko"
           git commit -m "susfs_guard_lkm.ko for ${{ matrix.variant }}" || echo "commit skipped (nothing new)"
-          git push origin HEAD:refs/heads/build-output || {
-            echo "::error::could not push the module to build-output"
+          # The push output goes into an annotation: a bare "exit code 128"
+          # says nothing about why the push was refused.
+          set +e
+          # The token is used in the URL rather than relying on the extra
+          # header actions/checkout installs: with it, a refused push says
+          # what the server answered instead of a bare exit code.
+          git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+              HEAD:refs/heads/build-output > push.log 2>&1
+          rc=$?
+          set -e
+          {
+            echo "::error::could not push the module to build-output (rc=$rc)"
+            echo "::group::git push output"
+            cat push.log
+            echo "::endgroup::"
             git remote -v || true
-            git status || true
-            exit 1
-          }
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          cat push.log || true
+          exit "$rc"
 
   # The userspace tools are freestanding and kernel-independent, so they are built once rather than eight times.  A broken
   # tool FAILS this job on purpose: it is the evidence-gathering half of this project, and a tool that cannot compile or
