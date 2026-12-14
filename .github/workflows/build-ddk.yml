@@ -275,10 +275,13 @@ jobs:
           } > build-report.md
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B build-diagnostics
-          git add build-report.md
-          git commit -m "build diagnostics for ${{ matrix.variant }}" || true
-          git push origin build-diagnostics || true
+          git add -f build-report.md
+          git commit -m "build diagnostics for ${{ matrix.variant }}" || echo "commit skipped (nothing new)"
+          git push origin HEAD:refs/heads/build-diagnostics || {
+            echo "::error::could not push the build report"
+            git remote -v || true
+            exit 1
+          }
 
       - name: Verify sections (__versions / .BTF / cfi)
         run: |
@@ -788,10 +791,17 @@ jobs:
           cp kernel/susfs_guard_lkm.ko "susfs_guard_lkm-${{ matrix.variant }}.ko"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B build-output
+          # The push is done from the checked out commit (no branch switch:
+          # actions/checkout leaves a detached HEAD), and a failed push says
+          # why instead of only failing the step.
           git add -f "susfs_guard_lkm-${{ matrix.variant }}.ko"
-          git commit -m "susfs_guard_lkm.ko for ${{ matrix.variant }}" || true
-          git push origin build-output || true
+          git commit -m "susfs_guard_lkm.ko for ${{ matrix.variant }}" || echo "commit skipped (nothing new)"
+          git push origin HEAD:refs/heads/build-output || {
+            echo "::error::could not push the module to build-output"
+            git remote -v || true
+            git status || true
+            exit 1
+          }
 
   # The userspace tools are freestanding and kernel-independent, so they are built once rather than eight times.  A broken
   # tool FAILS this job on purpose: it is the evidence-gathering half of this project, and a tool that cannot compile or
