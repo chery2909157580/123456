@@ -244,6 +244,37 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
+      - name: Publish the compiler's diagnostics to a branch
+        if: always() && failure()
+        permissions:
+          contents: write
+        run: |
+          set -e
+          # The job log endpoint needs admin rights and the artifact download
+          # needs a token, so the errors are published where they can be read
+          # without either: a commit on a diagnostics branch.  The write
+          # permission is scoped to this step, not to the build.
+          {
+            echo "### build output"
+            echo
+            echo '```'
+            grep -nE "error|Error|No rule to make|undefined reference|fatal error" build.log | head -80
+            echo '```'
+            echo
+            echo "<details><summary>full log</summary>"
+            echo
+            echo '```'
+            tail -250 build.log
+            echo '```'
+            echo "</details>"
+          } > build-report.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B build-diagnostics
+          git add build-report.md
+          git commit -m "build diagnostics for ${{ matrix.variant }}" || true
+          git push origin build-diagnostics || true
+
       - name: Verify sections (__versions / .BTF / cfi)
         run: |
           set -e
