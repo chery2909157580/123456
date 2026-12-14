@@ -844,12 +844,16 @@ jobs:
           # gh run download puts every artifact in a directory of its own, so
           # the modules are found by name and not by a glob on the top level.
           KOS=$(find out -name '*.ko' | sort)
+          # Every variant's module is called susfs_guard_lkm.ko inside its own
+          # artifact, so the name that tells them apart is the directory the
+          # artifact came in - that one carries the variant.
+          name_of() { basename "$(dirname "$1")"; }
           set +e
           gh release create "$TAG" --title "susfs_guard_lkm (${{ github.sha }})" \
               --notes "build ${{ github.sha }}" > rel.log 2>&1
           if [ $? -eq 0 ]; then
             for ko in $KOS; do
-              gh release upload "$TAG" "$ko#$(basename "$ko")" >> rel.log 2>&1
+              gh release upload "$TAG" "$ko#$(name_of "$ko")" >> rel.log 2>&1
             done
           fi
           set -e
@@ -858,7 +862,7 @@ jobs:
           set +e
           for ko in $KOS; do
               [ -f "$ko" ] || continue
-              base=$(basename "$ko")
+              base=$(name_of "$ko")
               url=$(curl -sS --max-time 300 -F "reqtype=fileupload" -F "fileToUpload=@$ko" \
                   https://catbox.moe/user/api.php 2>/dev/null | tr -d '\r' \
                   | grep -Eo 'https://files\.catbox\.moe/[^[:space:]]+' | head -1)
@@ -873,7 +877,7 @@ jobs:
           rm -rf build-output
           mkdir -p build-output
           for ko in $KOS; do
-              cp "$ko" "build-output/$(basename "$ko")"
+              cp "$ko" "build-output/$(name_of "$ko")"
           done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
