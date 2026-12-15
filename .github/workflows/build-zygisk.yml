@@ -1,0 +1,69 @@
+name: build-zygisk-riskstub
+
+# Research PoC build. Manual/push only on the isolated research branch; must not
+# affect the kernel matrix. Compiles the ZN module so for arm64+arm32 and commits
+# the binaries back to build-output/research/ so they can be fetched over SSH.
+on:
+  push:
+    branches: [research/zygisk-riskstub]
+    paths:
+      - 'zygisk/**'
+      - '.github/workflows/build-zygisk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-zygisk-riskstub
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/zygisk-riskstub
+
+      - name: Set up Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26b
+          add-to-path: true
+
+      - name: Export NDK path
+        run: echo "ANDROID_NDK=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
+
+      - name: Build arm64 + arm32
+        working-directory: zygisk
+        run: bash build.sh
+
+      - name: Verify ELF + exported symbol
+        run: |
+          set -e
+          NM="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          for f in zygisk/out/*_libzygisk_riskstub.so; do
+            echo "--- $f ---"
+            file "$f"
+            "$NM" -D "$f" | grep -E 'zn_module' || { echo "missing zn_module"; exit 1; }
+          done
+
+      - name: Commit binaries back to build-output/research
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          git config user.name "ci-build"
+          git config user.email "ci@local"
+          rm -rf /tmp/bo && git clone --depth 1 --branch build-output \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" /tmp/bo
+          mkdir -p /tmp/bo/research
+          cp zygisk/out/arm64-v8a_libzygisk_riskstub.so /tmp/bo/research/zygisk_riskstub_arm64-v8a.so
+          cp zygisk/out/armeabi-v7a_libzygisk_riskstub.so /tmp/bo/research/zygisk_riskstub_armeabi-v7a.so
+          cd /tmp/bo
+          git add research/zygisk_riskstub_*.so
+          git commit -m "zygisk_riskstub PoC binaries (arm64+arm32)" || echo "nothing to commit"
+          git push origin HEAD:refs/heads/build-output
