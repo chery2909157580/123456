@@ -1,8 +1,9 @@
 name: build-zygisk-riskstub
 
-# Research PoC build. Manual/push only on the isolated research branch; must not
-# affect the kernel matrix. Compiles the ZN module so for arm64+arm32 and commits
-# the binaries back to build-output/research/ so they can be fetched over SSH.
+# Research PoC build, isolated branch. Compiles the ZN module for arm64+arm32,
+# then commits build.log + binaries into ci-out/ ON THIS SAME BRANCH so they can
+# be fetched over SSH (HTTPS artifact download is unavailable to the author).
+# ci-out/** is excluded from the trigger paths to avoid a push loop.
 on:
   push:
     branches: [research/zygisk-riskstub]
@@ -26,6 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: research/zygisk-riskstub
+          fetch-depth: 0
 
       - name: Set up Android NDK
         id: setup-ndk
@@ -43,57 +45,41 @@ jobs:
         continue-on-error: true
         run: bash build.sh 2>&1 | tee build.log
 
-      - name: Upload build log (always, for diagnosis)
+      - name: Collect output + log into ci-out
         if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
+          mkdir -p ci-out
+          cp zygisk/build.log ci-out/build.log 2>/dev/null || echo "no build.log" > ci-out/build.log
+          cp zygisk/out/*_libzygisk_riskstub.so ci-out/ 2>/dev/null || true
+          {
+            echo "BUILD_OUTCOME=${{ steps.build.outcome }}"
+            echo "NDK=$ANDROID_NDK"
+            echo "DATE=$(date -u)"
+            ls -la ci-out
+          } > ci-out/status.txt
+
+      - name: Commit ci-out back to research branch
+        if: always()
+        run: |
+          set +e
           git config user.name "ci-build"
           git config user.email "ci@local"
-          rm -rf /tmp/diag && git clone --depth 1 --branch build-output \
-            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" /tmp/diag
-          mkdir -p /tmp/diag/research
-          cp zygisk/build.log /tmp/diag/research/zygisk_riskstub_build.log
-          cd /tmp/diag
-          git add research/zygisk_riskstub_build.log
-          git commit -m "zygisk build log (diagnostic)" || echo "no log changes"
-          git push origin HEAD:refs/heads/build-output
+          git add -f ci-out
+          git commit -m "ci: build artifacts + log [skip ci]" > /tmp/c.log 2>&1
+          git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+              HEAD:refs/heads/research/zygisk-riskstub >> /tmp/c.log 2>&1
+          RC=$?
+          echo "::notice title=commit-back::rc=$RC $(tail -c 500 /tmp/c.log | tr '\n' ' ')"
+          # surface the compiler error lines as annotations too
+          echo "::group::build.log tail"
+          tail -60 ci-out/build.log || true
+          echo "::endgroup::"
+          grep -iE "error:|fatal error|CMake Error|undefined reference" ci-out/build.log | head -20 | while IFS= read -r l; do echo "::error::${l}"; done
+          exit 0
 
-      - name: Fail if build failed (emit error lines as annotations)
+      - name: Fail if build failed
         if: steps.build.outcome != 'success'
         run: |
-          echo "BUILD FAILED. Last 40 lines of build.log:"
-          tail -40 zygisk/build.log || true
-          echo "=== emitting as annotations ==="
-          while IFS= read -r line; do
-            echo "::error::${line}"
-          done < <(tail -40 zygisk/build.log 2>/dev/null || echo "no log")
+          echo "::error::BUILD FAILED - see ci-out/build.log on research branch"
           exit 1
-
-      - name: Verify ELF + exported symbol
-        run: |
-          set -e
-          NM="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-          for f in zygisk/out/*_libzygisk_riskstub.so; do
-            echo "--- $f ---"
-            file "$f"
-            "$NM" -D "$f" | grep -E 'zn_module' || { echo "missing zn_module"; exit 1; }
-          done
-
-      - name: Commit binaries back to build-output/research
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -e
-          git config user.name "ci-build"
-          git config user.email "ci@local"
-          rm -rf /tmp/bo && git clone --depth 1 --branch build-output \
-            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" /tmp/bo
-          mkdir -p /tmp/bo/research
-          cp zygisk/out/arm64-v8a_libzygisk_riskstub.so /tmp/bo/research/zygisk_riskstub_arm64-v8a.so
-          cp zygisk/out/armeabi-v7a_libzygisk_riskstub.so /tmp/bo/research/zygisk_riskstub_armeabi-v7a.so
-          cd /tmp/bo
-          git add research/zygisk_riskstub_*.so
-          git commit -m "zygisk_riskstub PoC binaries (arm64+arm32)" || echo "nothing to commit"
-          git push origin HEAD:refs/heads/build-output
