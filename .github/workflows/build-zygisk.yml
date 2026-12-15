@@ -38,8 +38,31 @@ jobs:
         run: echo "ANDROID_NDK=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
 
       - name: Build arm64 + arm32
+        id: build
         working-directory: zygisk
-        run: bash build.sh
+        continue-on-error: true
+        run: bash build.sh 2>&1 | tee build.log
+
+      - name: Upload build log (always, for diagnosis)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          git config user.name "ci-build"
+          git config user.email "ci@local"
+          rm -rf /tmp/diag && git clone --depth 1 --branch build-output \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" /tmp/diag
+          mkdir -p /tmp/diag/research
+          cp zygisk/build.log /tmp/diag/research/zygisk_riskstub_build.log
+          cd /tmp/diag
+          git add research/zygisk_riskstub_build.log
+          git commit -m "zygisk build log (diagnostic)" || echo "no log changes"
+          git push origin HEAD:refs/heads/build-output
+
+      - name: Fail if build failed
+        if: steps.build.outcome != 'success'
+        run: exit 1
 
       - name: Verify ELF + exported symbol
         run: |
