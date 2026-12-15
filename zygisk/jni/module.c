@@ -41,8 +41,8 @@
 
 static const struct ZygiskNextAPI *g_api;
 
-/* Replacement stubs. SysV/ARM ABI: return value in w0/r0; incoming JNIEnv*/jclass args
- * are ignored, so one stub per return kind suffices. */
+/* Replacement stubs. SysV/ARM ABI: return value in w0/r0; incoming JNIEnv and
+ * jclass args are ignored, so one stub per return kind suffices. */
 static int ret_false(void)  { return 0; }
 static void *ret_null(void) { return NULL; }
 
