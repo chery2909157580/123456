@@ -1,30 +1,27 @@
 #!/usr/bin/env bash
-# Cross-compile zygisk_riskstub for arm64-v8a and armeabi-v7a using Android NDK.
+# Cross-compile zygisk_riskstub for arm64-v8a and armeabi-v7a using Android NDK clang directly.
+# Direct clang (no CMake) matches the repo's proven tools-ndk CI job exactly.
 # Usage: ANDROID_NDK=/path/to/ndk bash build.sh
 set -euo pipefail
 
 : "${ANDROID_NDK:?set ANDROID_NDK to your NDK root (r26b tested)}"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OUT="$ROOT/out"
+JNI="$ROOT/jni"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-cmake -S "$ROOT/jni" -B "$OUT/build" \
-  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a \
-  -DANDROID_PLATFORM=android-28 \
-  -DCMAKE_BUILD_TYPE=Release
-cmake --build "$OUT/build" -j2
-cp "$OUT/build/libzygisk_riskstub.so" "$OUT/arm64-v8a_libzygisk_riskstub.so"
+TP="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+CFLAGS="-O2 -Wall -Wextra -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections"
+LDFLAGS="-shared -Wl,--gc-sections -Wl,--version-script=$JNI/export.map"
 
-rm -rf "$OUT/build"
-cmake -S "$ROOT/jni" -B "$OUT/build" \
-  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=armeabi-v7a \
-  -DANDROID_PLATFORM=android-28 \
-  -DCMAKE_BUILD_TYPE=Release
-cmake --build "$OUT/build" -j2
-cp "$OUT/build/libzygisk_riskstub.so" "$OUT/armeabi-v7a_libzygisk_riskstub.so"
+echo "=== arm64-v8a ==="
+"$TP/aarch64-linux-android21-clang" $CFLAGS -I"$JNI" \
+  "$JNI/module.c" $LDFLAGS -o "$OUT/arm64-v8a_libzygisk_riskstub.so"
+
+echo "=== armeabi-v7a ==="
+"$TP/armv7a-linux-androideabi21-clang" $CFLAGS -I"$JNI" \
+  "$JNI/module.c" $LDFLAGS -o "$OUT/armeabi-v7a_libzygisk_riskstub.so"
 
 echo "== built =="
 ls -la "$OUT"/*.so
