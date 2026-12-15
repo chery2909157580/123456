@@ -1,8 +1,10 @@
 BUILD_OUTCOME=success
 NDK=/opt/hostedtoolcache/ndk/r26b/x64
-DATE=Tue Dec 15 01:18:27 UTC 2026
-total 16
-drwxr-xr-x  2 runner runner 4096 Dec 15 01:18 .
-drwxr-xr-x 10 runner runner 4096 Dec 15 01:18 ..
--rw-r--r--  1 runner runner 2346 Dec 15 01:18 build.log
--rw-r--r--  1 runner runner   94 Dec 15 01:18 status.txt
+DATE=Tue Dec 15 01:19:52 UTC 2026
+total 32
+drwxr-xr-x  2 runner runner 4096 Dec 15 01:19 .
+drwxr-xr-x 10 runner runner 4096 Dec 15 01:19 ..
+-rwxr-xr-x  1 runner runner 7728 Dec 15 01:19 arm64-v8a_libzygisk_riskstub.so
+-rwxr-xr-x  1 runner runner 5880 Dec 15 01:19 armeabi-v7a_libzygisk_riskstub.so
+-rw-r--r--  1 runner runner  292 Dec 15 01:19 build.log
+-rw-r--r--  1 runner runner   94 Dec 15 01:19 status.txt

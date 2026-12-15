@@ -1,33 +1,5 @@
 === arm64-v8a ===
-/home/runner/work/123456/123456/zygisk/jni/module.c:44:77: error: unknown type name 'jclass'
-/* Replacement stubs. SysV/ARM ABI: return value in w0/r0; incoming JNIEnv*/jclass args
-                                                                            ^
-/home/runner/work/123456/123456/zygisk/jni/module.c:44:88: error: expected ';' after top level declarator
-/* Replacement stubs. SysV/ARM ABI: return value in w0/r0; incoming JNIEnv*/jclass args
-                                                                                       ^
-                                                                                       ;
-/home/runner/work/123456/123456/zygisk/jni/module.c:154:5: error: use of undeclared identifier 'JNINativeMethod'
-    JNINativeMethod *tbl = (JNINativeMethod *)(base + JNI_TABLE_OFFSET);
-    ^
-/home/runner/work/123456/123456/zygisk/jni/module.c:154:22: error: use of undeclared identifier 'tbl'
-    JNINativeMethod *tbl = (JNINativeMethod *)(base + JNI_TABLE_OFFSET);
-                     ^
-/home/runner/work/123456/123456/zygisk/jni/module.c:154:46: error: expected expression
-    JNINativeMethod *tbl = (JNINativeMethod *)(base + JNI_TABLE_OFFSET);
-                                             ^
-/home/runner/work/123456/123456/zygisk/jni/module.c:154:29: error: use of undeclared identifier 'JNINativeMethod'
-    JNINativeMethod *tbl = (JNINativeMethod *)(base + JNI_TABLE_OFFSET);
-                            ^
-/home/runner/work/123456/123456/zygisk/jni/module.c:158:30: error: use of undeclared identifier 'tbl'
-            const char *nm = tbl[j].name;
-                             ^
-/home/runner/work/123456/123456/zygisk/jni/module.c:159:24: error: use of undeclared identifier 'tbl'
-            void *fn = tbl[j].fn;
-                       ^
-/home/runner/work/123456/123456/zygisk/jni/module.c:164:58: error: use of undeclared identifier 'ret_null'
-            void *stub = TARGETS[t].string_ret ? (void *)ret_null : (void *)ret_false;
-                                                         ^
-/home/runner/work/123456/123456/zygisk/jni/module.c:164:77: error: use of undeclared identifier 'ret_false'
-            void *stub = TARGETS[t].string_ret ? (void *)ret_null : (void *)ret_false;
-                                                                            ^
-10 errors generated.
+=== armeabi-v7a ===
+== built ==
+-rwxr-xr-x 1 runner runner 7728 Dec 15 01:19 /home/runner/work/123456/123456/zygisk/out/arm64-v8a_libzygisk_riskstub.so
+-rwxr-xr-x 1 runner runner 5880 Dec 15 01:19 /home/runner/work/123456/123456/zygisk/out/armeabi-v7a_libzygisk_riskstub.so
