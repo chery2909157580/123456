@@ -7,6 +7,12 @@ obj-m += shadow_lkm.o
 shadow_lkm-objs := shadow_main.o shadow_pgtable.o shadow_fault.o shadow_gup.o \
                    shadow_bp.o shadow_stub.o symbol_resolver.o
 
+# kallrecon: kernel symbol reconstruction used by the CFI-safe resolver.
+# Reuse SUSFS's device-proven copy verbatim.
+shadow_lkm-objs += kallrecon/lib/core.o kallrecon/lib/access.o kallrecon/lib/discover.o \
+                   kallrecon/lib/symbol.o kallrecon/lib/slide.o kallrecon/lib/fastboot.o \
+                   kallrecon/lib/hint.o kallrecon/lib/variant.o kallrecon/lib/anchor.o
+
 # HooKern inline engine (PAC-safe stub form), reused from the SUSFS LKM.
 shadow_lkm-objs += HooKern/hk.o HooKern/hk_ksym.o HooKern/hk_patch.o \
                    HooKern/hk_flush.o HooKern/hk_inline.o

@@ -281,13 +281,22 @@ static void shadow_hooks_disable(void)
 
 static int __init shadow_init(void)
 {
+    int rc;
+
+    /* Initialize symbol resolver (kallrecon) - safe, no kernel patching. */
+    rc = ksu_init_symbol_resolver();
+    if (rc) {
+        pr_err("shadow_lkm: symbol resolver init failed %d (CFI/kallsyms)\n", rc);
+        return rc;
+    }
+
     /* Safe load: no kernel hot path is touched until "enable" is written. */
     sh_proc = proc_create("shadow_ctl", 0600, NULL, &sh_proc_ops);
     if (!sh_proc) {
         pr_err("shadow_lkm: proc_create failed\n");
         return -ENOMEM;
     }
-    pr_info("shadow_lkm: loaded SAFE (hooks OFF). "
+    pr_info("shadow_lkm: loaded SAFE (hooks OFF, resolver ready). "
             "write 'enable' to /proc/shadow_ctl to install hooks.\n");
     return 0;
 }

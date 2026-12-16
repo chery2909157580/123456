@@ -104,9 +104,13 @@ extern struct shadow_ksyms shadow_ksym;
 extern struct list_head shadow_pages;
 extern spinlock_t shadow_lock;
 
-/* symbol_resolver.c */
-unsigned long shadow_lookup_symbol(const char *name);
-unsigned long shadow_hk_resolve(const char *name);
+/* symbol_resolver.c (SUSFS kallrecon-based, CFI-safe on device) */
+unsigned long find_kernel_symbol_exact(const char *name);
+int ksu_init_symbol_resolver(void);
+static inline unsigned long shadow_lookup_symbol(const char *n)
+{ return find_kernel_symbol_exact(n); }
+static inline unsigned long shadow_hk_resolve(const char *n)
+{ return find_kernel_symbol_exact(n); }
 
 /* shadow_pgtable.c */
 u64 shadow_build_pte(unsigned long pfn, u64 attr_base, u64 prot);
