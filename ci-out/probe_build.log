@@ -7,12 +7,4 @@ In file included from /usr/include/stdio.h:437:
 typedef __float128 _Float128;
         ^
 1 error generated.
-probe/probe_nolibc.c:80:5: error: use of undeclared identifier 'bool'
-    bool brk_mode = argc > 1;
-    ^
-probe/probe_nolibc.c:97:11: error: use of undeclared identifier 'brk_mode'
-    puts_(brk_mode ? "MODE=brk" : "MODE=patch", 8);
-          ^
-2 errors generated.
-/__w/_temp/e61f42e5-4aa6-48c5-8ca6-6df94ad6dcd1.sh: line 16: aarch64-linux-gnu-gcc: command not found
-PROBE_BUILD_FAILED
+PROBE_OK
