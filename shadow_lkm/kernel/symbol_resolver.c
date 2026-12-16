@@ -6,7 +6,6 @@
 #include <linux/version.h>
 
 #include "symbol_resolver.h"
-#include "susfs_log.h"
 
 #include "kallrecon/lib/core.h"
 #include "kallrecon/lib/hint.h"
@@ -269,8 +268,8 @@ int __init ksu_init_symbol_resolver(void)
 	if (!kr_lookup_fn)
 		pr_warn("symbol_resolver: kallsyms_lookup not resolved, module names unavailable\n");
 
-	SUSFS_LOGI("symbol_resolver: kallrecon layout v%d base=0x%lx num=%u klp=%d\n",
-		   (int)kl_layout, kernel_base, klnum_val, !!kallrecon_klp);
+	pr_info("shadow_lkm: symbol resolver layout v%d base=0x%lx num=%u klp=%d\n",
+		(int)kl_layout, kernel_base, klnum_val, !!kallrecon_klp);
 
 	return 0;
 }
