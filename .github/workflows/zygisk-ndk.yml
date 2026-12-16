@@ -41,7 +41,7 @@ jobs:
             -shared -Wl,--gc-sections -Wl,--version-script=export_std.map \
             -o libzygisk_std_bionic.so
           file libzygisk_std_bionic.so
-          "$TP/llvm-nm" -D libzygisk_std_bionic.so | grep zygisk_module_entry
+          "$TP/llvm-nm" -D libzygisk_std_bionic.so | grep -E 'zn_module|zygisk_module_entry|zygisk_companion_entry'
 
       - name: Commit artifact back
         run: |

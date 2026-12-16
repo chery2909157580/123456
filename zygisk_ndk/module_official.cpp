@@ -136,7 +136,7 @@ static void zn_on_loaded(void *self, const struct ZygiskNextAPI *api) {
     logln("[✓] ZN hook installed");
 }
 
-[[gnu::visibility("default")]]
+[[gnu::visibility("default"), gnu::used, gnu::retain]]
 struct ZygiskNextModule zn_module = {
     .target_api_version = 1,
     .onModuleLoaded = zn_on_loaded,
