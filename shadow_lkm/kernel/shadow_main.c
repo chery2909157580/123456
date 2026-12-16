@@ -107,13 +107,26 @@ noinline void shadow_copy_after(unsigned long clone_flags, int paused)
 {
     struct mm_struct *mm;
 
-    if (!paused)
-        return;
-    mm = get_task_mm(current);
-    if (!mm)
-        return;
-    shadow_fork_resume(mm);
-    mmput(mm);
+    if (paused) {
+        mm = get_task_mm(current);
+        if (mm) {
+            shadow_fork_resume(mm);
+            mmput(mm);
+        }
+    }
+    /* watch inheritance: a forked child of a watched process is watched
+     * from birth (closes the spawn->decrypt timing gap).  copy_process
+     * already linked the child into current->children (list tail). */
+    if (shadow_watch_hit(current->tgid)) {
+        struct task_struct *c =
+            list_last_entry_or_null(&current->children, struct task_struct,
+                                    sibling);
+        if (c && c->real_parent == current && c->tgid != current->tgid &&
+            !shadow_watch_hit(c->tgid)) {
+            int rc = shadow_watch_add(c->tgid);
+            pr_info("shadow_lkm: inherit watch -> %d rc=%d\n", c->tgid, rc);
+        }
+    }
 }
 EXPORT_SYMBOL_GPL(shadow_copy_after);
 

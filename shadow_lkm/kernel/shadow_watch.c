@@ -108,6 +108,21 @@ int shadow_watch_del(pid_t pid)
     return rc;
 }
 
+bool shadow_watch_hit(pid_t pid)
+{
+    int i;
+    bool rc = false;
+
+    spin_lock(&sh_watch_lock);
+    for (i = 0; i < sh_nwatch; i++)
+        if (sh_watch[i] == pid) {
+            rc = true;
+            break;
+        }
+    spin_unlock(&sh_watch_lock);
+    return rc;
+}
+
 /* mms inside exit_mmap: never install into them (orphan shadow PTEs hit
  * unmap_page_range with no mapcount -> "Bad page map" -> panic_on_taint). */
 static struct mm_struct *sh_banned_mm[16];

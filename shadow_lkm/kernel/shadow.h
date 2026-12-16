@@ -115,6 +115,7 @@ int shadow_sig_add(const u8 *bytes, int len);
 void shadow_sig_clear(void);
 int shadow_watch_add(pid_t pid);
 int shadow_watch_del(pid_t pid);
+bool shadow_watch_hit(pid_t pid);
 void shadow_watch_ban_mm(struct mm_struct *mm);
 bool shadow_watch_mm_banned(struct mm_struct *mm);
 int shadow_watch_init(void);
