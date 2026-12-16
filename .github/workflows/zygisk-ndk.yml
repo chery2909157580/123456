@@ -38,7 +38,7 @@ jobs:
           cd zygisk_ndk
           "$TP/aarch64-linux-android24-clang++" -O2 -Wall -fPIC -fvisibility=hidden -fno-rtti -static-libstdc++ \
             -ffunction-sections -fdata-sections -I. module_official.cpp \
-            -shared -Wl,--gc-sections -Wl,--version-script=export_std.map \
+            -shared -Wl,--gc-sections \
             -o libzygisk_std_bionic.so
           file libzygisk_std_bionic.so
           "$TP/llvm-nm" -D libzygisk_std_bionic.so | grep -E 'zn_module|zygisk_module_entry|zygisk_companion_entry'
