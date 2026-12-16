@@ -1,6 +1,6 @@
 name: build-shadow-lkm
 
-# Retrigger with probe entry simplified (no argv parsing in C _start).
+# Retrigger: fix probe mmap flags (MAP_ANONYMOUS 0x20 was missing).
 
 # Compiles the shadow-page PoC LKM against the android12-5.10 GKI DDK image
 # (the same image that builds kernelsu.ko / susfs_guard_lkm.ko on target).

@@ -69,8 +69,10 @@ static void sleep_1s(void)
 
 void _start(void)
 {
-    /* mmap(PROBE_VA, 4096, RWX, MAP_PRIVATE|ANON|FIXED, -1, 0) */
-    ulong p = (ulong)sys_call(SYS_mmap, PROBE_VA, 4096, 7, 0x12 | 0x10,
+    /* mmap(PROBE_VA, 4096, RWX, MAP_PRIVATE|ANON|FIXED, -1, 0)
+     * flags = MAP_PRIVATE(0x02) | MAP_FIXED(0x10) | MAP_ANONYMOUS(0x20) = 0x32
+     */
+    ulong p = (ulong)sys_call(SYS_mmap, PROBE_VA, 4096, 7, 0x32,
                               (ulong)-1, 0);
     unsigned char *b = (unsigned char *)p;
 
