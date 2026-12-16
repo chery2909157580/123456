@@ -15,7 +15,6 @@
 
 typedef unsigned long ulong;
 
-#define PROBE_VA 0x700000000000UL
 #define SYS_write 64
 #define SYS_getpid 172
 #define SYS_mmap 222
@@ -69,12 +68,24 @@ static void sleep_1s(void)
 
 void _start(void)
 {
-    /* mmap(PROBE_VA, 4096, RWX, MAP_PRIVATE|ANON|FIXED, -1, 0)
-     * flags = MAP_PRIVATE(0x02) | MAP_FIXED(0x10) | MAP_ANONYMOUS(0x20) = 0x32
+    /* Let the kernel pick the VA.  Device is 39-bit VA (user limit
+     * 0x8000000000); a hard-coded 0x700000000000 always fails and caused
+     * the earlier SIGSEGV.  flags = MAP_PRIVATE(0x02)|MAP_ANON(0x20)=0x22.
      */
-    ulong p = (ulong)sys_call(SYS_mmap, PROBE_VA, 4096, 7, 0x32,
+    ulong p = (ulong)sys_call(SYS_mmap, 0, 4096, 7, 0x22,
                               (ulong)-1, 0);
-    unsigned char *b = (unsigned char *)p;
+    unsigned char *b;
+
+    puts_("PID=", 4);
+    puthex((ulong)sys_call(SYS_getpid, 0,0,0,0,0,0));
+
+    if (p == (ulong)-1 || p == 0) {
+        puts_("MMAP_FAILED va=", 15);
+        puthex(p);
+        for (;;) sleep_1s();
+    }
+
+    b = (unsigned char *)p;
 
     /* orig: mov w0,#0x41 ; ret = 41 00 80 52 c0 03 5f d6 */
     b[0]=0x41; b[1]=0x00; b[2]=0x80; b[3]=0x52;
@@ -82,8 +93,6 @@ void _start(void)
     asm volatile("dc cvau, %0; dsb ish; ic ivau, %0; dsb ish; isb"
                  :: "r"(p) : "memory");
 
-    puts_("PID=", 4);
-    puthex((ulong)sys_call(SYS_getpid, 0,0,0,0,0,0));
     puts_("TARGET_VA=", 10);
     puthex(p);
     puts_("MODE=dynamic", 11);
@@ -92,8 +101,8 @@ void _start(void)
         int r = ((int (*)(void))p)();
         puts_("exec_result=", 12);
         puthex((ulong)(unsigned int)r);
-        puts_("byte0=", 6);
-        puthex(b[0]);
+        puts_("bytes=", 6);
+        puthex(*(ulong *)b);
         sleep_1s();
     }
 }
