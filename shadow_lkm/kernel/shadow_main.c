@@ -17,6 +17,7 @@
 #include <linux/slab.h>
 #include <linux/kallsyms.h>
 #include <linux/mm.h>
+#include <linux/ptrace.h>
 #include <asm/pgtable.h>
 
 #include "shadow.h"
@@ -34,6 +35,7 @@ extern void shadow_fpt_stub(void);
 
 /* Symbol resolver from symbol_resolver.c. */
 extern unsigned long shadow_hk_resolve(const char *name);
+extern unsigned long shadow_lookup_symbol(const char *name);
 
 static struct hk_inline hk_df;
 static struct hk_inline hk_fpt;
@@ -42,20 +44,35 @@ static bool hooks_installed;
 /* ---- BRK / step hooks -------------------------------------------------- */
 
 /*
- * The full wxshadow state machine (ORIGINAL <-> SHADOW <-> STEPPING) is
- * driven by these two callbacks.  For the PoC we register minimal handlers
- * that flip the page to STEPPING on BRK and back to SHADOW on step.  They are
- * wired through the kernel's own hook registry so no brk_handler patching is
- * needed.  See shadow_fault.c for the fault-side flips.
+ * Mirror the kernel's user_break_hook / user_step_hook layouts.  These are
+ * private structs, so we declare compatible shadows and call the exported
+ * register_user_break_hook() / register_user_step_hook() through typed
+ * pointers resolved at init.  This avoids patching brk_handler itself.
+ *
+ * NOTE: struct layout is kernel-version specific (verified against 5.10).
  */
-struct sh_break_hook {
+struct sh_user_break_hook {
     struct list_head node;
-    u64 esr;
-    u64 mask;
-    int (*fn)(struct pt_regs *regs, u64 esr);
-} sh_brk_hook;
+    int (*fn)(struct pt_regs *regs, unsigned int esr);
+    u16 imm;
+    u16 mask;
+};
 
-static int sh_brk_fn(struct pt_regs *regs, u64 esr)
+struct sh_user_step_hook {
+    struct list_head node;
+    int (*fn)(struct pt_regs *regs, unsigned int esr);
+};
+
+static struct sh_user_break_hook sh_brk_hook;
+static struct sh_user_step_hook sh_step_hook;
+
+static void (*sh_register_brk)(struct sh_user_break_hook *);
+static void (*sh_register_step)(struct sh_user_step_hook *);
+static void (*sh_unregister_brk)(struct sh_user_break_hook *);
+static void (*sh_unregister_step)(struct sh_user_step_hook *);
+static bool brk_step_registered;
+
+static int sh_brk_fn(struct pt_regs *regs, unsigned int esr)
 {
     struct mm_struct *mm = current->mm;
     struct shadow_page *sp;
@@ -71,7 +88,7 @@ static int sh_brk_fn(struct pt_regs *regs, u64 esr)
     return 0;
 }
 
-static int sh_step_fn(struct pt_regs *regs, u64 esr)
+static int sh_step_fn(struct pt_regs *regs, unsigned int esr)
 {
     struct mm_struct *mm = current->mm;
     struct shadow_page *sp;
@@ -83,7 +100,40 @@ static int sh_step_fn(struct pt_regs *regs, u64 esr)
         return -1;
     shadow_switch_pte(mm, sp->va, true);    /* original -> shadow (--x) */
     shadow_page_put(sp);
+    user_disable_single_step(current);
     return 0;
+}
+
+static void sh_register_brk_step(void)
+{
+    unsigned long a;
+
+    a = shadow_lookup_symbol("register_user_break_hook");
+    sh_register_brk = (void *)a;
+    a = shadow_lookup_symbol("register_user_step_hook");
+    sh_register_step = (void *)a;
+    a = shadow_lookup_symbol("unregister_user_break_hook");
+    sh_unregister_brk = (void *)a;
+    a = shadow_lookup_symbol("unregister_user_step_hook");
+    sh_unregister_step = (void *)a;
+
+    if (!sh_register_brk || !sh_register_step) {
+        pr_warn("shadow_lkm: brk/step registry symbols missing; BRK path off\n");
+        return;
+    }
+
+    INIT_LIST_HEAD(&sh_brk_hook.node);
+    sh_brk_hook.imm = 0x007;    /* WXSHADOW_BRK_IMM */
+    sh_brk_hook.mask = 0xffff;  /* u16 */
+    sh_brk_hook.fn = sh_brk_fn;
+    sh_register_brk(&sh_brk_hook);
+
+    INIT_LIST_HEAD(&sh_step_hook.node);
+    sh_step_hook.fn = sh_step_fn;
+    sh_register_step(&sh_step_hook);
+
+    brk_step_registered = true;
+    pr_info("shadow_lkm: BRK/step hooks registered\n");
 }
 
 /* ---- procfs control ---------------------------------------------------- */
@@ -231,6 +281,8 @@ static int __init shadow_init(void)
         goto out_fpt;
     }
 
+    sh_register_brk_step();
+
     pr_info("shadow_lkm: ready; do_page_fault hooked, /proc/shadow_ctl up\n");
     return 0;
 
@@ -249,6 +301,13 @@ static void __exit shadow_exit(void)
 
     if (sh_proc)
         remove_proc_entry("shadow_ctl", NULL);
+
+    if (brk_step_registered) {
+        if (sh_unregister_step)
+            sh_unregister_step(&sh_step_hook);
+        if (sh_unregister_brk)
+            sh_unregister_brk(&sh_brk_hook);
+    }
 
     spin_lock(&shadow_lock);
     list_for_each_entry_safe(sp, tmp, &shadow_pages, list) {
