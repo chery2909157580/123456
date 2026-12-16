@@ -5,6 +5,22 @@
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_bp.o
   AS [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_stub.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/symbol_resolver.o
+  CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_watch.o
+/__w/123456/123456/shadow_lkm/kernel/shadow_watch.c:202:19: error: implicit declaration of function 'kmap_atomic' is invalid in C99 [-Werror,-Wimplicit-function-declaration]
+            kva = kmap_atomic(pfn_to_page(pfn));
+                  ^
+/__w/123456/123456/shadow_lkm/kernel/shadow_watch.c:202:17: error: incompatible integer to pointer conversion assigning to 'void *' from 'int' [-Werror,-Wint-conversion]
+            kva = kmap_atomic(pfn_to_page(pfn));
+                ^ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/__w/123456/123456/shadow_lkm/kernel/shadow_watch.c:220:13: error: implicit declaration of function 'kunmap_atomic' is invalid in C99 [-Werror,-Wimplicit-function-declaration]
+            kunmap_atomic(kva);
+            ^
+/__w/123456/123456/shadow_lkm/kernel/shadow_watch.c:220:13: note: did you mean 'kmap_atomic'?
+/__w/123456/123456/shadow_lkm/kernel/shadow_watch.c:202:19: note: 'kmap_atomic' declared here
+            kva = kmap_atomic(pfn_to_page(pfn));
+                  ^
+3 errors generated.
+make[2]: *** [/opt/ddk/src/android12-5.10/scripts/Makefile.build:273: /__w/123456/123456/shadow_lkm/kernel/shadow_watch.o] Error 1
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/kallrecon/lib/core.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/kallrecon/lib/access.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/kallrecon/lib/discover.o
@@ -19,8 +35,8 @@
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/HooKern/hk_patch.o
   AS [M]  /__w/123456/123456/shadow_lkm/kernel/HooKern/hk_flush.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/HooKern/hk_inline.o
-  AR [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.o
-  LTO [M] /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.lto.o
-  MODPOST /__w/123456/123456/shadow_lkm/kernel/Module.symvers
-  CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.mod.o
-  LD [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.ko
+make[2]: Target '__build' not remade because of errors.
+make[1]: *** [/opt/ddk/src/android12-5.10/Makefile:1944: /__w/123456/123456/shadow_lkm/kernel] Error 2
+make[1]: Target 'modules' not remade because of errors.
+make: *** [/opt/ddk/src/android12-5.10/Makefile:192: __sub-make] Error 2
+make: Target 'modules' not remade because of errors.
