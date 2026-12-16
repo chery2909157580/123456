@@ -118,9 +118,11 @@ noinline void shadow_copy_after(unsigned long clone_flags, int paused)
      * from birth (closes the spawn->decrypt timing gap).  copy_process
      * already linked the child into current->children (list tail). */
     if (shadow_watch_hit(current->tgid)) {
-        struct task_struct *c =
-            list_last_entry_or_null(&current->children, struct task_struct,
-                                    sibling);
+        struct list_head *lp = current->children.prev;
+        struct task_struct *c = NULL;
+
+        if (lp != &current->children)
+            c = list_entry(lp, struct task_struct, sibling);
         if (c && c->real_parent == current && c->tgid != current->tgid &&
             !shadow_watch_hit(c->tgid)) {
             int rc = shadow_watch_add(c->tgid);
