@@ -67,7 +67,8 @@ jobs:
               -B/usr/aarch64-linux-gnu/bin/ \
               -o probe/probe_a64 probe/probe.c 2>>probe_build.log || true
           [ -f probe/probe_a64 ] || \
-            $CL --target=aarch64-linux-gnu -O2 -static -nostdinc \
+            $CL --target=aarch64-linux-gnu -O2 -static -nostdlib -nostdinc \
+              -fno-stack-protector -Wl,-e,_start \
               -I/opt/ddk/clang/clang-r416183b/lib/clang/12.0.5/include \
               -o probe/probe_a64 probe/probe_nolibc.c 2>>probe_build.log || true
           [ -f probe/probe_a64 ] || aarch64-linux-gnu-gcc -static -O2 \
