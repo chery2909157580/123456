@@ -1,6 +1,6 @@
 name: build-shadow-lkm
 
-# Retrigger with the looping probe (probe/probe_nolibc.c changed).
+# Retrigger with the looping probe (bool -> int for -nostdinc build).
 
 # Compiles the shadow-page PoC LKM against the android12-5.10 GKI DDK image
 # (the same image that builds kernelsu.ko / susfs_guard_lkm.ko on target).

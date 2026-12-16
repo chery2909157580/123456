@@ -77,7 +77,7 @@ void _start(void)
 {
     ulong sp = get_sp();
     ulong argc = *(ulong *)sp;
-    bool brk_mode = argc > 1;
+    int brk_mode = argc > 1;
 
     /* mmap(PROBE_VA, 4096, RWX, MAP_PRIVATE|ANON|FIXED, -1, 0) */
     ulong p = (ulong)sys_call(SYS_mmap, PROBE_VA, 4096, 7, 0x12 | 0x10,
