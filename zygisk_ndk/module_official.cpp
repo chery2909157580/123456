@@ -90,4 +90,12 @@ public:
     }
 };
 
+__attribute__((constructor)) static void on_dlopen(void) {
+    logln("[CTOR] so dlopen'd, pid=");
+    char b[64]; snprintf(b,sizeof(b),"[CTOR] pid=%d",(int)getpid()); logln(b);
+}
+
 REGISTER_ZYGISK_MODULE(RiskStubModule)
+
+static void companion_handler(int client) { (void)client; }
+REGISTER_ZYGISK_COMPANION(companion_handler)
