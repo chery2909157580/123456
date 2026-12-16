@@ -46,6 +46,10 @@ static struct hk_inline hk_df, hk_fpt, hk_ex, hk_dup;
 static bool hooks_enabled;
 static bool hk_engine_ready;
 
+/* forward decls (sh_proc_write uses these before their definition) */
+static int shadow_hooks_enable(void);
+static void shadow_hooks_disable(void);
+
 /* ---- before helpers called from assembly stubs ------------------------ */
 
 noinline void shadow_exit_mmap_before(void *mm)
