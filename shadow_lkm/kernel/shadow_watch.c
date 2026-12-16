@@ -205,8 +205,9 @@ static void sweep_mm(struct mm_struct *mm)
             continue;                       /* file-backed: not the blob */
         if (!(vma->vm_flags & VM_EXEC))
             continue;
-        if (vma->vm_flags & VM_WRITE)
-            continue;                       /* rw/rwx staging: not final */
+        /* NOTE: do NOT exclude VM_WRITE - the packer's decrypt blob is RWX
+         * (trampoline segment).  Writes to a shadowed page take the df
+         * WRITE path (teardown + resweep), so churn is bounded. */
         for (a = vma->vm_start; a < vma->vm_end; a += PAGE_SIZE) {
             pte_t *ptep;
             spinlock_t *ptl;
