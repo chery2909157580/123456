@@ -54,7 +54,7 @@ unsigned long shadow_copy_tramp;
 
 static struct hk_inline hk_df, hk_fpt, hk_ex, hk_dup;
 static struct hk_inline hk_brk, hk_step, hk_copy;
-static bool hooks_enabled;
+bool hooks_enabled;
 static bool hk_engine_ready;
 
 /* forward decls (sh_proc_write uses these before their definition) */
@@ -174,6 +174,42 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
     if (!strcmp(kbuf, "release_all\n") || !strcmp(kbuf, "release_all")) {
         shadow_teardown_all();
         return count;
+    }
+    {
+        unsigned char sb[33];
+        int p = 0;
+
+        if (sscanf(kbuf, "sig %n", &p) == 0 && p > 0) {
+            int len = 0;
+            while (len < 32 && kbuf[p + len * 2] && kbuf[p + len * 2 + 1]) {
+                unsigned int b;
+                if (sscanf(kbuf + p + len * 2, "%2x", &b) != 1)
+                    return -EINVAL;
+                sb[len++] = (unsigned char)b;
+            }
+            if (!len)
+                return -EINVAL;
+            n = shadow_sig_add(sb, len);
+            pr_info("shadow_lkm: sig#%d registered (%d bytes)\n", n, len);
+            return n < 0 ? n : count;
+        }
+    }
+    if (!strcmp(kbuf, "sigclear\n") || !strcmp(kbuf, "sigclear")) {
+        shadow_sig_clear();
+        return count;
+    }
+    if (!strncmp(kbuf, "watch ", 6)) {
+        if (sscanf(kbuf + 6, "%d", &pid) < 1)
+            return -EINVAL;
+        n = shadow_watch_add(pid);
+        pr_info("shadow_lkm: watch %d rc=%d\n", pid, n);
+        return n < 0 ? n : count;
+    }
+    if (!strncmp(kbuf, "unwatch ", 8)) {
+        if (sscanf(kbuf + 8, "%d", &pid) < 1)
+            return -EINVAL;
+        n = shadow_watch_del(pid);
+        return n < 0 ? n : count;
     }
 
     /* Parse the command first: release has only 3 tokens, install/brk have 5. */
@@ -360,6 +396,12 @@ static int __init shadow_init(void)
         pr_err("shadow_lkm: proc_create failed\n");
         return -ENOMEM;
     }
+    rc = shadow_watch_init();
+    if (rc) {
+        pr_err("shadow_lkm: sweeper init failed %d\n", rc);
+        remove_proc_entry("shadow_ctl", NULL);
+        return rc;
+    }
     pr_info("shadow_lkm: loaded SAFE (hooks OFF, resolver ready). "
             "write 'enable' to /proc/shadow_ctl to install hooks.\n");
     return 0;
@@ -367,6 +409,7 @@ static int __init shadow_init(void)
 
 static void __exit shadow_exit(void)
 {
+    shadow_watch_exit();
     shadow_hooks_disable();
     if (sh_proc)
         remove_proc_entry("shadow_ctl", NULL);

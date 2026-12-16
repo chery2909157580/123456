@@ -5,7 +5,7 @@
 obj-m += shadow_lkm.o
 
 shadow_lkm-objs := shadow_main.o shadow_pgtable.o shadow_fault.o shadow_gup.o \
-                   shadow_bp.o shadow_stub.o symbol_resolver.o
+                   shadow_bp.o shadow_stub.o symbol_resolver.o shadow_watch.o
 
 # kallrecon: kernel symbol reconstruction used by the CFI-safe resolver.
 # Reuse SUSFS's device-proven copy verbatim.

@@ -107,6 +107,15 @@ struct shadow_ksyms {
 extern struct shadow_ksyms shadow_ksym;
 extern struct list_head shadow_pages;
 extern spinlock_t shadow_lock;
+extern bool hooks_enabled;
+
+/* shadow_watch.c - kernel sweeper */
+int shadow_sig_add(const u8 *bytes, int len);
+void shadow_sig_clear(void);
+int shadow_watch_add(pid_t pid);
+int shadow_watch_del(pid_t pid);
+int shadow_watch_init(void);
+void shadow_watch_exit(void);
 
 /* symbol_resolver.c (SUSFS kallrecon-based, CFI-safe on device) */
 unsigned long find_kernel_symbol_exact(const char *name);
