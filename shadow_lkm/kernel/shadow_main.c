@@ -155,6 +155,11 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
         int len = (int)strlen(hex) / 2, i;
         bool is_brk = !strcmp(cmd, "brk");
 
+        if (is_brk) {
+            mmput(mm);
+            return -EOPNOTSUPP;    /* BRK hooks disabled (CFI kernel) */
+        }
+
         if (!is_brk && (len <= 0 || len > (int)sizeof(patch) - 4)) {
             mmput(mm);
             return -EINVAL;
@@ -246,9 +251,15 @@ static int shadow_hooks_enable(void)
     if (rc)
         pr_warn("shadow_lkm: hook exit_mmap failed %d (exit cleanup off)\n", rc);
 
-    shadow_bp_init();
+    /*
+     * BRK/step hooks are NOT registered: this kernel has CFI, and calling
+     * register_user_break_hook() through a kallsyms-resolved raw pointer
+     * panics with "CFI failure" (verified on device).  Pure code-patch hiding
+     * does not need BRK: the read/exec fault split in do_page_fault is the
+     * whole mechanism.  BRK is only wxshadow's optional breakpoint feature.
+     */
     hooks_enabled = true;
-    pr_info("shadow_lkm: HOOKS ENABLED (df=%d fpt=%d exit=%d)\n",
+    pr_info("shadow_lkm: HOOKS ENABLED (df=%d fpt=%d exit=%d; BRK off/CFI)\n",
             !!shadow_df_tramp, !!shadow_fpt_tramp, !!shadow_exit_mmap_tramp);
     return 0;
 }
