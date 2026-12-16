@@ -57,23 +57,24 @@ jobs:
         continue-on-error: true
         run: |
           set -x
-          ls $CLANG_PATH 2>/dev/null | head
-          # Try a plain static aarch64 build with clang from the DDK image.
           mkdir -p ci-out
           CL=$(command -v clang)
-          echo "CL=$CL"
-          $CL --target=aarch64-linux-android -static -O2 -o probe/probe_a64 probe/probe.c 2>probe_build.log || true
-          if [ ! -f probe/probe_a64 ]; then
-            # fallback: aarch64-linux-gnu if available
-            aarch64-linux-gnu-gcc -static -O2 -o probe/probe_a64 probe/probe.c 2>>probe_build.log || true
-          fi
+          echo "CL=$CL" > probe_build.log
+          ls -d /usr/aarch64-linux* $CLANG_PATH 2>/dev/null >> probe_build.log || true
+          for TGT in aarch64-linux-gnu aarch64-linux-android; do
+            $CL --target=$TGT -static -O2 -fno-stack-protector \
+                -o probe/probe_a64 probe/probe.c 2>>probe_build.log && break
+          done
+          [ -f probe/probe_a64 ] || aarch64-linux-gnu-gcc -static -O2 \
+                -o probe/probe_a64 probe/probe.c 2>>probe_build.log || true
           if [ -f probe/probe_a64 ]; then
-            file probe/probe_a64 || true
-            cp probe/probe_a64 ci-out/probe_a64 2>/dev/null || true
+            cp probe/probe_a64 ci-out/probe_a64
+            echo PROBE_OK >> probe_build.log
           else
-            echo "probe build failed" | tee probe_fail.txt
-            cat probe_build.log | head -20
+            echo PROBE_BUILD_FAILED >> probe_build.log
           fi
+          cp probe_build.log ci-out/probe_build.log
+          head -30 probe_build.log
 
       - name: Collect artifacts
         if: always()
