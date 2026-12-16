@@ -117,3 +117,74 @@ shadow_dup_stub:
 	add	sp, sp, #208
 	ret
 	.size	shadow_dup_stub, . - shadow_dup_stub
+
+/* ------------------------------------------------------------------ */
+/* brk_handler(far, esr, regs): 0 = consume, !0 = call original.         */
+	.globl	shadow_brk_stub
+	.type	shadow_brk_stub, %function
+shadow_brk_stub:
+	SH_SAVE_ARGS
+	bl	shadow_brk_before
+	cmp	w0, #0
+	b.ne	.Lbrk_orig
+	mov	w0, #0
+	ldr	x30, [sp, #152]
+	add	sp, sp, #208
+	ret
+.Lbrk_orig:
+	SH_RESTORE_ARGS
+	ldr	x16, =shadow_brk_tramp
+	ldr	x16, [x16]
+	blr	x16
+	ldr	x30, [sp, #152]
+	add	sp, sp, #208
+	ret
+	.size	shadow_brk_stub, . - shadow_brk_stub
+
+/* ------------------------------------------------------------------ */
+/* single_step_handler(far, esr, regs): 0 = consume, !0 = original.      */
+	.globl	shadow_step_stub
+	.type	shadow_step_stub, %function
+shadow_step_stub:
+	SH_SAVE_ARGS
+	bl	shadow_step_before
+	cmp	w0, #0
+	b.ne	.Lstep_orig
+	mov	w0, #0
+	ldr	x30, [sp, #152]
+	add	sp, sp, #208
+	ret
+.Lstep_orig:
+	SH_RESTORE_ARGS
+	ldr	x16, =shadow_step_tramp
+	ldr	x16, [x16]
+	blr	x16
+	ldr	x30, [sp, #152]
+	add	sp, sp, #208
+	ret
+	.size	shadow_step_stub, . - shadow_step_stub
+
+/* ------------------------------------------------------------------ */
+/* copy_process(clone_flags, ...) -> task_struct *                     */
+/* Pause the parent's shadow PTEs around the mm copy, then resume them.  */
+/* frame: [160] paused flag, [200] returned task                        */
+	.globl	shadow_copy_stub
+	.type	shadow_copy_stub, %function
+shadow_copy_stub:
+	SH_SAVE_ARGS
+	ldr	x0, [sp, #0]           /* clone_flags */
+	bl	shadow_copy_before
+	str	w0, [sp, #160]
+	SH_RESTORE_ARGS
+	ldr	x16, =shadow_copy_tramp
+	ldr	x16, [x16]
+	blr	x16
+	str	x0, [sp, #200]         /* returned task_struct * */
+	ldr	x0, [sp, #0]           /* clone_flags */
+	ldr	w1, [sp, #160]         /* paused flag */
+	bl	shadow_copy_after
+	ldr	x0, [sp, #200]
+	ldr	x30, [sp, #152]
+	add	sp, sp, #208
+	ret
+	.size	shadow_copy_stub, . - shadow_copy_stub

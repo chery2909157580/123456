@@ -167,6 +167,24 @@ int shadow_install_page(struct mm_struct *mm, unsigned long va,
     memcpy(page_address(shadow_pg), orig_kva, PAGE_SIZE);
     if (patch && len)
         memcpy((char *)page_address(shadow_pg) + off, patch, len);
+
+    /*
+     * Clean dcache to PoU by KERNEL VA.  The target's user VA may not be
+     * mapped in this process (cross-process install), so cleaning by user VA
+     * would be a NOP.  Dcache is PIPT, so this cleans the same physical line
+     * that instruction fetch via the target's user VA will read.
+     */
+    {
+        unsigned long addr, end, kva = (unsigned long)page_address(shadow_pg);
+        u64 ctr_el0, line_size;
+
+        asm volatile("mrs %0, ctr_el0" : "=r"(ctr_el0));
+        line_size = 4UL << ((ctr_el0 >> 16) & 0xf);
+        end = kva + PAGE_SIZE;
+        for (addr = kva & ~(line_size - 1); addr < end; addr += line_size)
+            asm volatile("dc cvau, %0" : : "r"(addr) : "memory");
+        asm volatile("dsb ish" : : : "memory");
+    }
     flush_icache_range((unsigned long)page_address(shadow_pg),
                        (unsigned long)page_address(shadow_pg) + PAGE_SIZE);
 
@@ -192,6 +210,7 @@ int shadow_install_page(struct mm_struct *mm, unsigned long va,
     sp->stepping_task = NULL;
     sp->refs = 1;              /* list reference */
     sp->dead = false;
+    sp->fork_paused = false;
     INIT_LIST_HEAD(&sp->list);
 
     /* Start with the hidden original (r--): reads see clean bytes. */
@@ -316,6 +335,94 @@ static void shadow_teardown_page(struct shadow_page *sp)
         shadow_flush_va(sp->mm, sp->va);
     }
     shadow_page_put(sp);       /* release list ref */
+}
+
+int shadow_release_page(struct shadow_page *sp)
+{
+    if (!sp)
+        return -EINVAL;
+
+    spin_lock(&shadow_lock);
+    if (sp->dead) {
+        spin_unlock(&shadow_lock);
+        return -ESRCH;
+    }
+    list_del(&sp->list);
+    sp->dead = true;
+    spin_unlock(&shadow_lock);
+
+    shadow_teardown_page(sp);  /* restore original PTE + drop list ref */
+    return 0;
+}
+
+/*
+ * fork() copies the parent's page tables.  If a shadow PFN is live at that
+ * moment the child inherits it and rmap/RSS accounting becomes attached to
+ * our private page, which later trips "Bad page map" on teardown.  Pause the
+ * parent's shadow mappings back to the original r-- page before fork and
+ * reactivate them afterwards, exactly like wxshadow's DORMANT fork pause.
+ */
+#define SH_FORK_BATCH 64
+
+void shadow_fork_pause(struct mm_struct *mm)
+{
+    struct shadow_page *batch[SH_FORK_BATCH];
+    struct shadow_page *sp;
+    int nr = 0, i;
+
+    if (!mm)
+        return;
+
+    spin_lock(&shadow_lock);
+    list_for_each_entry(sp, &shadow_pages, list) {
+        if (nr >= SH_FORK_BATCH)
+            break;
+        if (sp->mm != mm || sp->dead || sp->fork_paused ||
+            sp->state != SH_STATE_SHADOW_X)
+            continue;
+        sp->refs++;
+        batch[nr++] = sp;
+    }
+    spin_unlock(&shadow_lock);
+
+    for (i = 0; i < nr; i++) {
+        if (shadow_switch_pte(batch[i], false) == 0) {
+            spin_lock(&shadow_lock);
+            batch[i]->fork_paused = true;
+            spin_unlock(&shadow_lock);
+        }
+        shadow_page_put(batch[i]);
+    }
+}
+
+void shadow_fork_resume(struct mm_struct *mm)
+{
+    struct shadow_page *batch[SH_FORK_BATCH];
+    struct shadow_page *sp;
+    int nr = 0, i;
+
+    if (!mm)
+        return;
+
+    spin_lock(&shadow_lock);
+    list_for_each_entry(sp, &shadow_pages, list) {
+        if (nr >= SH_FORK_BATCH)
+            break;
+        if (sp->mm != mm || sp->dead || !sp->fork_paused)
+            continue;
+        sp->refs++;
+        batch[nr++] = sp;
+    }
+    spin_unlock(&shadow_lock);
+
+    for (i = 0; i < nr; i++) {
+        if (shadow_switch_pte(batch[i], true) == 0) {
+            spin_lock(&shadow_lock);
+            batch[i]->fork_paused = false;
+            spin_unlock(&shadow_lock);
+        }
+        shadow_page_put(batch[i]);
+    }
 }
 
 void shadow_teardown_mm(struct mm_struct *mm)

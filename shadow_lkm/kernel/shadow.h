@@ -84,6 +84,7 @@ struct shadow_page {
     struct task_struct *stepping_task;
     unsigned int refs;            /* list ref = 1 + find_page refs */
     bool dead;
+    bool fork_paused;             /* temporarily mapped original for fork */
 };
 
 /* Kernel symbols resolved at init through kallsyms_on_each_symbol. */
@@ -92,6 +93,9 @@ struct shadow_ksyms {
     unsigned long follow_page_pte;
     unsigned long exit_mmap;
     unsigned long dup_mmap;
+    unsigned long brk_handler;
+    unsigned long single_step_handler;
+    unsigned long copy_process;
     unsigned long user_enable_single_step;
     unsigned long user_disable_single_step;
     unsigned long register_user_break_hook;
@@ -122,6 +126,9 @@ void shadow_free_page(struct shadow_page *sp);
 int shadow_switch_pte(struct shadow_page *sp, bool to_shadow);
 int shadow_begin_stepping(struct shadow_page *sp, struct task_struct *task);
 int shadow_finish_stepping(struct shadow_page *sp, struct task_struct *task);
+int shadow_release_page(struct shadow_page *sp);
+void shadow_fork_pause(struct mm_struct *mm);
+void shadow_fork_resume(struct mm_struct *mm);
 void shadow_teardown_mm(struct mm_struct *mm);
 void shadow_teardown_all(void);
 

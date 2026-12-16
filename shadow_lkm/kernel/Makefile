@@ -31,11 +31,11 @@ CFLAGS_hk_ksym.o := -fno-sanitize=cfi
 CFLAGS_hk_patch.o := -fno-sanitize=cfi
 CFLAGS_hk_inline.o := -fno-sanitize=cfi
 
-# shadow_bp.c calls register_user_{break,step}_hook and user_{enable,disable}_step
-# through kallsyms-resolved raw pointers.  On a CFI-enabled GKI kernel those
-# indirect calls trigger __cfi_slowpath -> "CFI failure" panic.  Disable CFI
-# instrumentation for all shadow objects that make indirect calls.  (Verified
-# on device: shadow_bp_init to register_user_break_hook panicked with CFI.)
+# shadow_bp.c calls user_{enable,disable}_single_step through kallsyms-resolved
+# raw pointers.  On a CFI-enabled GKI kernel those indirect calls trigger
+# __cfi_slowpath -> "CFI failure" panic, so keep this object cfi-free.  The BRK
+# and step entry points themselves are installed as PAC-safe inline stubs, not
+# passed as callbacks to register_user_*_hook().
 CFLAGS_shadow_bp.o := -fno-sanitize=cfi
 CFLAGS_symbol_resolver.o := -fno-sanitize=cfi
 

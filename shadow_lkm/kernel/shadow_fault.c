@@ -71,6 +71,11 @@ noinline int shadow_df_before(unsigned long far, unsigned int esr,
 
     spin_lock(&shadow_lock);
     st = sp->state;
+    if (sp->fork_paused) {
+        spin_unlock(&shadow_lock);
+        shadow_page_put(sp);
+        return 1;                  /* fork window: keep original mapping */
+    }
     spin_unlock(&shadow_lock);
 
     if (access == SH_FAULT_EXEC && st == SH_STATE_ORIGINAL) {

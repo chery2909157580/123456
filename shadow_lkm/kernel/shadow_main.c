@@ -25,24 +25,35 @@
 #include "hk.h"
 #include "hk_inline.h"
 
+#ifndef CLONE_VM
+#define CLONE_VM 0x00000100
+#endif
+
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("research PoC - wxshadow LKM port");
 MODULE_DESCRIPTION("read/execute separated shadow pages");
-MODULE_VERSION("0.2-poc");
+MODULE_VERSION("0.6-full");
 
 /* Assembly stubs and their trampoline slots (shadow_stub.S). */
 extern void shadow_df_stub(void);
 extern void shadow_fpt_stub(void);
 extern void shadow_exit_mmap_stub(void);
 extern void shadow_dup_stub(void);
+extern void shadow_brk_stub(void);
+extern void shadow_step_stub(void);
+extern void shadow_copy_stub(void);
 extern unsigned long shadow_df_tramp;    /* defined in shadow_fault.c */
 extern unsigned long shadow_fpt_tramp;   /* defined in shadow_gup.c */
+extern unsigned long shadow_brk_tramp;   /* defined in shadow_bp.c */
+extern unsigned long shadow_step_tramp;  /* defined in shadow_bp.c */
 
 /* Trampoline slots filled by hk_inline_hook_stub(). */
 unsigned long shadow_exit_mmap_tramp;
 unsigned long shadow_dup_tramp;
+unsigned long shadow_copy_tramp;
 
 static struct hk_inline hk_df, hk_fpt, hk_ex, hk_dup;
+static struct hk_inline hk_brk, hk_step, hk_copy;
 static bool hooks_enabled;
 static bool hk_engine_ready;
 
@@ -61,16 +72,48 @@ EXPORT_SYMBOL_GPL(shadow_exit_mmap_before);
 
 noinline void shadow_dup_before(void *oldmm)
 {
-    /*
-     * NOTE: dup_mmap runs under mmap_write_lock; doing PTE rewrites + TLB
-     * flushes here can deadlock.  Full wxshadow fork protection needs a
-     * before/after pair with careful locking.  For the PoC we do nothing:
-     * the worst case is that a forked child sees a patched mapping, which is
-     * acceptable for controlled single-process tests.  Do not run untrusted
-     * forking workloads with an injected process.
-     */
+    /* copy_process hook is the primary fork barrier; dup_mmap is optional. */
+    if (oldmm)
+        shadow_fork_pause((struct mm_struct *)oldmm);
 }
 EXPORT_SYMBOL_GPL(shadow_dup_before);
+
+/*
+ * copy_process(clone_flags, ...): fork barrier installed as a PAC-safe entry
+ * stub.  CLONE_VM threads share the mm, so no page-table copy happens and no
+ * pause is needed.  Return 1 when we paused the parent so the after half
+ * knows to resume it.
+ */
+noinline int shadow_copy_before(unsigned long clone_flags)
+{
+    struct mm_struct *mm;
+
+    if (clone_flags & CLONE_VM)
+        return 0;
+    if (list_empty(&shadow_pages))
+        return 0;
+    mm = get_task_mm(current);
+    if (!mm)
+        return 0;
+    shadow_fork_pause(mm);
+    mmput(mm);
+    return 1;
+}
+EXPORT_SYMBOL_GPL(shadow_copy_before);
+
+noinline void shadow_copy_after(unsigned long clone_flags, int paused)
+{
+    struct mm_struct *mm;
+
+    if (!paused)
+        return;
+    mm = get_task_mm(current);
+    if (!mm)
+        return;
+    shadow_fork_resume(mm);
+    mmput(mm);
+}
+EXPORT_SYMBOL_GPL(shadow_copy_after);
 
 /* ---- procfs control ---------------------------------------------------- */
 
@@ -79,6 +122,9 @@ static int sh_proc_show(struct seq_file *m, void *v)
     struct shadow_page *sp;
 
     seq_printf(m, "hooks_enabled=%d\n", hooks_enabled);
+    seq_printf(m, "df=%d fpt=%d exit=%d brk=%d step=%d fork=%d\n",
+               !!shadow_df_tramp, !!shadow_fpt_tramp, !!shadow_exit_mmap_tramp,
+               !!shadow_brk_tramp, !!shadow_step_tramp, !!shadow_copy_tramp);
     seq_puts(m, "va               orig_pfn         shadow_pfn       state\n");
     spin_lock(&shadow_lock);
     list_for_each_entry(sp, &shadow_pages, list)
@@ -155,11 +201,6 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
         int len = (int)strlen(hex) / 2, i;
         bool is_brk = !strcmp(cmd, "brk");
 
-        if (is_brk) {
-            mmput(mm);
-            return -EOPNOTSUPP;    /* BRK hooks disabled (CFI kernel) */
-        }
-
         if (!is_brk && (len <= 0 || len > (int)sizeof(patch) - 4)) {
             mmput(mm);
             return -EINVAL;
@@ -187,9 +228,8 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
     } else if (!strcmp(cmd, "release")) {
         sp = shadow_find_page(mm, va & PAGE_MASK);
         if (sp) {
+            n = shadow_release_page(sp); /* restores only this page */
             shadow_page_put(sp);         /* drop lookup ref */
-            shadow_teardown_mm(mm);      /* restores and frees all this mm's pages */
-            n = 0;
         } else {
             n = -ENOENT;
         }
@@ -250,17 +290,23 @@ static int shadow_hooks_enable(void)
                              &shadow_exit_mmap_tramp);
     if (rc)
         pr_warn("shadow_lkm: hook exit_mmap failed %d (exit cleanup off)\n", rc);
+    rc = hk_inline_hook_stub(&hk_brk, "brk_handler",
+                             (unsigned long)shadow_brk_stub, &shadow_brk_tramp);
+    if (rc)
+        pr_warn("shadow_lkm: hook brk_handler failed %d (BRK off)\n", rc);
+    rc = hk_inline_hook_stub(&hk_step, "single_step_handler",
+                             (unsigned long)shadow_step_stub, &shadow_step_tramp);
+    if (rc)
+        pr_warn("shadow_lkm: hook single_step_handler failed %d (step off)\n", rc);
+    rc = hk_inline_hook_stub(&hk_copy, "copy_process",
+                             (unsigned long)shadow_copy_stub, &shadow_copy_tramp);
+    if (rc)
+        pr_warn("shadow_lkm: hook copy_process failed %d (fork barrier off)\n", rc);
 
-    /*
-     * BRK/step hooks are NOT registered: this kernel has CFI, and calling
-     * register_user_break_hook() through a kallsyms-resolved raw pointer
-     * panics with "CFI failure" (verified on device).  Pure code-patch hiding
-     * does not need BRK: the read/exec fault split in do_page_fault is the
-     * whole mechanism.  BRK is only wxshadow's optional breakpoint feature.
-     */
     hooks_enabled = true;
-    pr_info("shadow_lkm: HOOKS ENABLED (df=%d fpt=%d exit=%d; BRK off/CFI)\n",
-            !!shadow_df_tramp, !!shadow_fpt_tramp, !!shadow_exit_mmap_tramp);
+    pr_info("shadow_lkm: HOOKS ENABLED (df=%d fpt=%d exit=%d brk=%d step=%d fork=%d)\n",
+            !!shadow_df_tramp, !!shadow_fpt_tramp, !!shadow_exit_mmap_tramp,
+            !!shadow_brk_tramp, !!shadow_step_tramp, !!shadow_copy_tramp);
     return 0;
 }
 
@@ -270,6 +316,9 @@ static void shadow_hooks_disable(void)
         return;
     shadow_bp_exit();
     shadow_teardown_all();
+    if (shadow_copy_tramp)      { hk_inline_unhook(&hk_copy); shadow_copy_tramp = 0; }
+    if (shadow_step_tramp)      { hk_inline_unhook(&hk_step); shadow_step_tramp = 0; }
+    if (shadow_brk_tramp)       { hk_inline_unhook(&hk_brk); shadow_brk_tramp = 0; }
     if (shadow_exit_mmap_tramp) { hk_inline_unhook(&hk_ex); shadow_exit_mmap_tramp = 0; }
     if (shadow_fpt_tramp)       { hk_inline_unhook(&hk_fpt); shadow_fpt_tramp = 0; }
     if (shadow_df_tramp)        { hk_inline_unhook(&hk_df);  shadow_df_tramp = 0; }
@@ -289,6 +338,9 @@ static int __init shadow_init(void)
         pr_err("shadow_lkm: symbol resolver init failed %d (CFI/kallsyms)\n", rc);
         return rc;
     }
+
+    /* Resolve single-step helpers; no kernel hot path is touched here. */
+    shadow_bp_init();
 
     /* Safe load: no kernel hot path is touched until "enable" is written. */
     sh_proc = proc_create("shadow_ctl", 0600, NULL, &sh_proc_ops);

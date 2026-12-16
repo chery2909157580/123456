@@ -83,6 +83,11 @@ noinline int shadow_fpt_before(void *vma, unsigned long address,
 
     spin_lock(&shadow_lock);
     stt = sp->state;
+    if (sp->fork_paused) {
+        spin_unlock(&shadow_lock);
+        shadow_page_put(sp);
+        return -1;
+    }
     spin_unlock(&shadow_lock);
     if (stt != SH_STATE_SHADOW_X) {
         shadow_page_put(sp);
