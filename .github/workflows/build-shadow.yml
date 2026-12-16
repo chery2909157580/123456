@@ -45,9 +45,13 @@ jobs:
         continue-on-error: true
         working-directory: shadow_lkm/kernel
         run: |
+          set -o pipefail
           make -k -C "$KDIR" M="$PWD" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 modules 2>&1 | tee ../../build.log
+          RC=$?
+          echo "MAKE_RC=$RC"
           ls -la shadow_lkm.ko 2>/dev/null || echo "NO KO"
           file shadow_lkm.ko 2>/dev/null || true
+          exit $RC
 
       - name: Collect artifacts
         if: always()
@@ -66,9 +70,23 @@ jobs:
       - name: Commit artifacts back
         if: always()
         run: |
-          git config user.name "ci-bot"
-          git config user.email "ci-bot@local"
+          set +e
+          git config user.name "ci-build"
+          git config user.email "ci@local"
           git add -f ci-out
-          git diff --cached --quiet && { echo "no changes"; exit 0; }
-          git commit -m "ci: shadow-lkm build artifacts"
-          git push origin HEAD:research/shadow-lkm
+          git commit -m "ci: shadow-lkm build artifacts [skip ci]" > /tmp/c.log 2>&1
+          git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+              HEAD:refs/heads/research/shadow-lkm >> /tmp/c.log 2>&1
+          RC=$?
+          echo "::notice title=commit-back::rc=$RC $(tail -c 400 /tmp/c.log | tr '\n' ' ')"
+          echo "::group::build.log tail"
+          tail -50 ci-out/build.log || true
+          echo "::endgroup::"
+          grep -iE "error:|fatal error|undefined reference|Error [0-9]" ci-out/build.log | head -25 | while IFS= read -r l; do echo "::error::${l}"; done
+          exit 0
+
+      - name: Fail if build failed
+        if: steps.build.outcome != 'success'
+        run: |
+          echo "::error::BUILD FAILED - see ci-out/build.log on research branch"
+          exit 1
