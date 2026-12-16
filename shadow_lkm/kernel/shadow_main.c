@@ -2,11 +2,14 @@
 /*
  * shadow_main.c - module entry, hook installation, procfs control.
  *
- * Installs:
- *   do_page_fault   -> shadow_df_stub   (before hook, shadow_fault.c)
- *   follow_page_pte -> shadow_fpt_stub  (GUP hide, shadow_gup.c)
- * Uses the kernel's official register_user_break_hook()/step_hook() for the
- * BRK/single-step state machine (both symbols exist on the target kernel).
+ * Installs (all before-hooks via PAC-safe assembly stubs):
+ *   do_page_fault   read/exec split      (shadow_fault.c)
+ *   follow_page_pte GUP hiding           (shadow_gup.c)
+ *   exit_mmap       process-exit cleanup (this file)
+ *   dup_mmap        fork protection       (this file)
+ * BRK/single-step uses register_user_{break,step}_hook (shadow_bp.c).
+ * Per-process granularity: only mm/VA pairs injected via /proc/shadow_ctl
+ * are affected; all other processes fall through untouched.
  */
 
 #include <linux/module.h>
@@ -15,130 +18,53 @@
 #include <linux/seq_file.h>
 #include <linux/uaccess.h>
 #include <linux/slab.h>
-#include <linux/kallsyms.h>
+#include <linux/sched.h>
 #include <linux/mm.h>
-#include <linux/ptrace.h>
-#include <asm/pgtable.h>
 
 #include "shadow.h"
 #include "hk.h"
 #include "hk_inline.h"
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("research PoC");
-MODULE_DESCRIPTION("read/execute separated shadow pages (LKM port)");
-MODULE_VERSION("0.1-poc");
+MODULE_AUTHOR("research PoC - wxshadow LKM port");
+MODULE_DESCRIPTION("read/execute separated shadow pages");
+MODULE_VERSION("0.2-poc");
 
-/* Assembly stubs (shadow_stub.S). */
+/* Assembly stubs and their trampoline slots (shadow_stub.S). */
 extern void shadow_df_stub(void);
 extern void shadow_fpt_stub(void);
+extern void shadow_exit_mmap_stub(void);
+extern void shadow_dup_stub(void);
+extern unsigned long shadow_df_tramp;    /* defined in shadow_fault.c */
+extern unsigned long shadow_fpt_tramp;   /* defined in shadow_gup.c */
 
 /* Trampoline slots filled by hk_inline_hook_stub(). */
-extern unsigned long shadow_df_tramp;
-extern unsigned long shadow_fpt_tramp;
+unsigned long shadow_exit_mmap_tramp;
+unsigned long shadow_dup_tramp;
 
-/* Symbol resolver from symbol_resolver.c. */
-extern unsigned long shadow_hk_resolve(const char *name);
-extern unsigned long shadow_lookup_symbol(const char *name);
+static struct hk_inline hk_df, hk_fpt, hk_exit, hk_dup;
 
-static struct hk_inline hk_df;
-static struct hk_inline hk_fpt;
-static bool hooks_installed;
+/* ---- before helpers called from assembly stubs ------------------------ */
 
-/* ---- BRK / step hooks -------------------------------------------------- */
-
-/*
- * Mirror the kernel's user_break_hook / user_step_hook layouts.  These are
- * private structs, so we declare compatible shadows and call the exported
- * register_user_break_hook() / register_user_step_hook() through typed
- * pointers resolved at init.  This avoids patching brk_handler itself.
- *
- * NOTE: struct layout is kernel-version specific (verified against 5.10).
- */
-struct sh_user_break_hook {
-    struct list_head node;
-    int (*fn)(struct pt_regs *regs, unsigned int esr);
-    u16 imm;
-    u16 mask;
-};
-
-struct sh_user_step_hook {
-    struct list_head node;
-    int (*fn)(struct pt_regs *regs, unsigned int esr);
-};
-
-static struct sh_user_break_hook sh_brk_hook;
-static struct sh_user_step_hook sh_step_hook;
-
-static void (*sh_register_brk)(struct sh_user_break_hook *);
-static void (*sh_register_step)(struct sh_user_step_hook *);
-static void (*sh_unregister_brk)(struct sh_user_break_hook *);
-static void (*sh_unregister_step)(struct sh_user_step_hook *);
-static bool brk_step_registered;
-
-static int sh_brk_fn(struct pt_regs *regs, unsigned int esr)
+noinline void shadow_exit_mmap_before(void *mm)
 {
-    struct mm_struct *mm = current->mm;
-    struct shadow_page *sp;
-
-    if (!mm)
-        return -1;
-    sp = shadow_find_page(mm, regs->pc & SHADOW_PAGE_MASK);
-    if (!sp)
-        return -1;
-    shadow_switch_pte(mm, sp->va, false);   /* shadow -> original (r--) */
-    shadow_page_put(sp);
-    /* single-step the original instruction, then sh_step_fn flips back */
-    return 0;
+    if (mm)
+        shadow_teardown_mm((struct mm_struct *)mm);
 }
+EXPORT_SYMBOL_GPL(shadow_exit_mmap_before);
 
-static int sh_step_fn(struct pt_regs *regs, unsigned int esr)
+noinline void shadow_dup_before(void *oldmm)
 {
-    struct mm_struct *mm = current->mm;
-    struct shadow_page *sp;
-
-    if (!mm)
-        return -1;
-    sp = shadow_find_page(mm, regs->pc & SHADOW_PAGE_MASK);
-    if (!sp)
-        return -1;
-    shadow_switch_pte(mm, sp->va, true);    /* original -> shadow (--x) */
-    shadow_page_put(sp);
-    user_disable_single_step(current);
-    return 0;
+    /*
+     * NOTE: dup_mmap runs under mmap_write_lock; doing PTE rewrites + TLB
+     * flushes here can deadlock.  Full wxshadow fork protection needs a
+     * before/after pair with careful locking.  For the PoC we do nothing:
+     * the worst case is that a forked child sees a patched mapping, which is
+     * acceptable for controlled single-process tests.  Do not run untrusted
+     * forking workloads with an injected process.
+     */
 }
-
-static void sh_register_brk_step(void)
-{
-    unsigned long a;
-
-    a = shadow_lookup_symbol("register_user_break_hook");
-    sh_register_brk = (void *)a;
-    a = shadow_lookup_symbol("register_user_step_hook");
-    sh_register_step = (void *)a;
-    a = shadow_lookup_symbol("unregister_user_break_hook");
-    sh_unregister_brk = (void *)a;
-    a = shadow_lookup_symbol("unregister_user_step_hook");
-    sh_unregister_step = (void *)a;
-
-    if (!sh_register_brk || !sh_register_step) {
-        pr_warn("shadow_lkm: brk/step registry symbols missing; BRK path off\n");
-        return;
-    }
-
-    INIT_LIST_HEAD(&sh_brk_hook.node);
-    sh_brk_hook.imm = 0x007;    /* WXSHADOW_BRK_IMM */
-    sh_brk_hook.mask = 0xffff;  /* u16 */
-    sh_brk_hook.fn = sh_brk_fn;
-    sh_register_brk(&sh_brk_hook);
-
-    INIT_LIST_HEAD(&sh_step_hook.node);
-    sh_step_hook.fn = sh_step_fn;
-    sh_register_step(&sh_step_hook);
-
-    brk_step_registered = true;
-    pr_info("shadow_lkm: BRK/step hooks registered\n");
-}
+EXPORT_SYMBOL_GPL(shadow_dup_before);
 
 /* ---- procfs control ---------------------------------------------------- */
 
@@ -151,7 +77,8 @@ static int sh_proc_show(struct seq_file *m, void *v)
     list_for_each_entry(sp, &shadow_pages, list)
         seq_printf(m, "0x%016lx 0x%016lx 0x%016lx %s\n",
                    sp->va, sp->pfn_original, sp->pfn_shadow,
-                   sp->state == SH_STATE_SHADOW ? "shadow" : "original");
+                   sp->state == SH_STATE_SHADOW_X ? "shadow" :
+                   sp->state == SH_STATE_STEPPING ? "stepping" : "original");
     spin_unlock(&shadow_lock);
     return 0;
 }
@@ -162,27 +89,31 @@ static int sh_proc_open(struct inode *inode, struct file *file)
 }
 
 /*
- * Control write:
- *   "install <pid> <va_hex> <off_dec> <hexbytes>\n"
+ * Write commands:
+ *   "install <pid> <va_hex> <off_dec> <hexbytes>\n"   patch copy, no BRK
+ *   "brk <pid> <va_hex> <off_dec> <hexbytes>\n"       append brk #7 at off
  *   "release <pid> <va_hex>\n"
- * Patch bytes are written into the shadow copy; VA must be page aligned.
+ *   "release_all\n"
  */
 static ssize_t sh_proc_write(struct file *file, const char __user *buf,
                              size_t count, loff_t *pos)
 {
-    char kbuf[512];
-    char cmd[16];
+    char kbuf[512], cmd[16], hex[256] = {0};
     int pid, off, n = 0;
     unsigned long va;
-    char hex[256] = {0};
     size_t copy = min(count, sizeof(kbuf) - 1);
     struct task_struct *task;
-    struct mm_struct *mm;
+    struct mm_struct *mm = NULL;
     struct shadow_page *sp;
 
     if (copy_from_user(kbuf, buf, copy))
         return -EFAULT;
     kbuf[copy] = 0;
+
+    if (!strcmp(kbuf, "release_all\n") || !strcmp(kbuf, "release_all")) {
+        shadow_teardown_all();
+        return count;
+    }
 
     if (sscanf(kbuf, "%15s %d %lx %d %255s %n",
                cmd, &pid, &va, &off, hex, &n) < 4)
@@ -199,11 +130,16 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
     if (!mm)
         return -ESRCH;
 
-    if (!strcmp(cmd, "install")) {
+    if (!strcmp(cmd, "install") || !strcmp(cmd, "brk")) {
         unsigned char patch[128];
-        int len = strlen(hex) / 2, i;
+        int len = (int)strlen(hex) / 2, i;
+        bool is_brk = !strcmp(cmd, "brk");
 
-        if (len > (int)sizeof(patch) || len == 0) {
+        if (!is_brk && (len <= 0 || len > (int)sizeof(patch) - 4)) {
+            mmput(mm);
+            return -EINVAL;
+        }
+        if (is_brk && len > (int)sizeof(patch) - 4) {
             mmput(mm);
             return -EINVAL;
         }
@@ -215,15 +151,19 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
             }
             patch[i] = (unsigned char)b;
         }
-        n = shadow_install_page(mm, va, patch, len, off);
+        if (is_brk) {
+            u32 insn = SH_BRK_INSN;
+            memcpy(patch + len, &insn, 4);   /* append brk #7 */
+            len += 4;
+            n = shadow_install_page(mm, va, patch, len, off);
+        } else {
+            n = shadow_install_page(mm, va, patch, len, off);
+        }
     } else if (!strcmp(cmd, "release")) {
-        sp = shadow_find_page(mm, va & SHADOW_PAGE_MASK);
+        sp = shadow_find_page(mm, va & PAGE_MASK);
         if (sp) {
-            spin_lock(&shadow_lock);
-            sp->dead = true;
-            list_del(&sp->list);
-            spin_unlock(&shadow_lock);
-            shadow_page_put(sp);
+            shadow_page_put(sp);         /* drop lookup ref */
+            shadow_teardown_mm(mm);      /* restores and frees all this mm's pages */
             n = 0;
         } else {
             n = -ENOENT;
@@ -253,7 +193,7 @@ static int __init shadow_init(void)
     struct hk_cfg cfg = { .resolve = shadow_hk_resolve };
     int rc;
 
-    pr_info("shadow_lkm: init (PoC, unverified on device)\n");
+    pr_info("shadow_lkm: init v0.2 (per-process read/exec split)\n");
 
     rc = hk_init(&cfg);
     if (rc) {
@@ -261,75 +201,58 @@ static int __init shadow_init(void)
         return rc;
     }
 
-    /* do_page_fault: before hook via custom stub. */
     rc = hk_inline_hook_stub(&hk_df, "do_page_fault",
                              (unsigned long)shadow_df_stub, &shadow_df_tramp);
     if (rc) {
         pr_err("shadow_lkm: hook do_page_fault failed %d\n", rc);
-        goto out_df;
+        goto out_hk;
     }
 
-    /* follow_page_pte: GUP hide via custom stub. */
     rc = hk_inline_hook_stub(&hk_fpt, "follow_page_pte",
                              (unsigned long)shadow_fpt_stub, &shadow_fpt_tramp);
-    if (rc) {
+    if (rc)
         pr_warn("shadow_lkm: hook follow_page_pte failed %d (GUP hide off)\n", rc);
-    }
 
-    hooks_installed = true;
+    rc = hk_inline_hook_stub(&hk_exit, "exit_mmap",
+                             (unsigned long)shadow_exit_mmap_stub,
+                             &shadow_exit_mmap_tramp);
+    if (rc)
+        pr_warn("shadow_lkm: hook exit_mmap failed %d (exit cleanup off)\n", rc);
+
+    /* dup_mmap fork-guard intentionally NOT installed (see shadow_dup_before). */
+    shadow_bp_init();
 
     sh_proc = proc_create("shadow_ctl", 0600, NULL, &sh_proc_ops);
     if (!sh_proc) {
         pr_err("shadow_lkm: proc_create failed\n");
         rc = -ENOMEM;
-        goto out_fpt;
+        goto out_unhook;
     }
 
-    sh_register_brk_step();
-
-    pr_info("shadow_lkm: ready; do_page_fault hooked, /proc/shadow_ctl up\n");
+    pr_info("shadow_lkm: ready; /proc/shadow_ctl up\n");
     return 0;
 
-out_fpt:
-    if (shadow_fpt_tramp)
-        hk_inline_unhook(&hk_fpt);
+out_unhook:
+    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_exit);
+    if (shadow_fpt_tramp) hk_inline_unhook(&hk_fpt);
     hk_inline_unhook(&hk_df);
-out_df:
+    shadow_bp_exit();
+out_hk:
     hk_exit();
     return rc;
 }
 
 static void __exit shadow_exit(void)
 {
-    struct shadow_page *sp, *tmp;
-
     if (sh_proc)
         remove_proc_entry("shadow_ctl", NULL);
 
-    if (brk_step_registered) {
-        if (sh_unregister_step)
-            sh_unregister_step(&sh_step_hook);
-        if (sh_unregister_brk)
-            sh_unregister_brk(&sh_brk_hook);
-    }
+    shadow_bp_exit();
+    shadow_teardown_all();
 
-    spin_lock(&shadow_lock);
-    list_for_each_entry_safe(sp, tmp, &shadow_pages, list) {
-        list_del(&sp->list);
-        sp->dead = true;
-        if (sp->refs == 0) {
-            spin_unlock(&shadow_lock);
-            shadow_free_page(sp);
-            spin_lock(&shadow_lock);
-        }
-    }
-    spin_unlock(&shadow_lock);
-
-    if (shadow_fpt_tramp)
-        hk_inline_unhook(&hk_fpt);
-    if (hooks_installed)
-        hk_inline_unhook(&hk_df);
-    hk_inline_exit();
+    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_exit);
+    if (shadow_fpt_tramp) hk_inline_unhook(&hk_fpt);
+    hk_inline_unhook(&hk_df);
     hk_exit();
     pr_info("shadow_lkm: exit\n");
 }

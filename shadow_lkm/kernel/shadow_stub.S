@@ -1,11 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * shadow_stub.S - entry stubs for hk_inline_hook_stub().
- *
- * Each stub runs with the target's SP/LR untouched.  It saves the argument
- * registers, calls the C decision helper, and either consumes the fault
- * (returns a value directly) or jumps to the trampoline that replays the
- * original function entry (PAC-safe).  LR is restored before every return.
+ * Entry stubs for hk_inline_hook_stub().  PAC-safe: each stub runs with the
+ * target's SP/LR untouched, saves argument registers, calls a C decision
+ * helper, and either consumes (returns directly) or jumps to the trampoline
+ * that replays the original function entry.
  */
 
 	.text
@@ -38,9 +36,7 @@
 	.endm
 
 /* ------------------------------------------------------------------ */
-/* do_page_fault(unsigned long far, unsigned int esr, struct pt_regs *regs)
- *   shadow_df_before(far, esr, regs) -> 0 = consume (return 0), 1 = call orig
- */
+/* do_page_fault(far, esr, regs): 0 = consume, !0 = call original.      */
 	.globl	shadow_df_stub
 	.type	shadow_df_stub, %function
 shadow_df_stub:
@@ -48,7 +44,6 @@ shadow_df_stub:
 	bl	shadow_df_before
 	cmp	w0, #0
 	b.ne	.Ldf_orig
-	/* consumed: return 0 */
 	mov	w0, #0
 	ldr	x30, [sp, #152]
 	add	sp, sp, #208
@@ -64,39 +59,61 @@ shadow_df_stub:
 	.size	shadow_df_stub, . - shadow_df_stub
 
 /* ------------------------------------------------------------------ */
-/* follow_page_pte(vma, address, pmd, flags, pgmap) -> struct page *
- *   frame layout: [0..144] saved args, [160..] sh_gup_state (40 bytes)
- *   shadow_fpt_before(vma, address, flags, &state) -> 0 = swapped
- *   call original
- *   shadow_fpt_after(&state)
- */
+/* follow_page_pte(vma, address, pmd, flags, pgmap) -> struct page *     */
+/* frame: [0..152] saved args, [160..] sh_gup_state, [200] ret, [204] rc  */
 	.globl	shadow_fpt_stub
 	.type	shadow_fpt_stub, %function
 shadow_fpt_stub:
 	SH_SAVE_ARGS
-	add	x3, sp, #160
-	mov	x2, x3                 /* 4th arg of before = &state (x3 was flags) */
-	/* before args: x0=vma, x1=address, x2=flags, x3=&state.
-	 * Rebuild: original flags is at [sp,#24] (x3 slot). */
-	ldr	x2, [sp, #24]
-	add	x3, sp, #160
+	/* before(vma=x0, address=x1, flags=x3, &state=x2) */
+	ldr	x2, [sp, #24]          /* original flags (x3) */
+	add	x3, sp, #160           /* &state */
 	bl	shadow_fpt_before
-	str	w0, [sp, #204]         /* remember before result */
-
+	str	w0, [sp, #204]
 	SH_RESTORE_ARGS
 	ldr	x16, =shadow_fpt_tramp
 	ldr	x16, [x16]
 	blr	x16
-	str	x0, [sp, #200]         /* save struct page* return */
-
+	str	x0, [sp, #200]         /* save returned struct page * */
 	add	x0, sp, #160
 	bl	shadow_fpt_after
-
-	ldr	x0, [sp, #200]         /* restore return value */
+	ldr	x0, [sp, #200]
 	ldr	x30, [sp, #152]
 	add	sp, sp, #208
 	ret
 	.size	shadow_fpt_stub, . - shadow_fpt_stub
 
-/* trampoline slots shadow_df_tramp / shadow_fpt_tramp are defined in C
- * (shadow_fault.c / shadow_gup.c) and filled by hk_inline_hook_stub(). */
+/* ------------------------------------------------------------------ */
+/* exit_mmap(mm) - void, before helper restores all shadow PTEs for mm.  */
+	.globl	shadow_exit_mmap_stub
+	.type	shadow_exit_mmap_stub, %function
+shadow_exit_mmap_stub:
+	SH_SAVE_ARGS
+	ldr	x0, [sp, #0]           /* mm */
+	bl	shadow_exit_mmap_before
+	SH_RESTORE_ARGS
+	ldr	x16, =shadow_exit_mmap_tramp
+	ldr	x16, [x16]
+	blr	x16
+	ldr	x30, [sp, #152]
+	add	sp, sp, #208
+	ret
+	.size	shadow_exit_mmap_stub, . - shadow_exit_mmap_stub
+
+/* ------------------------------------------------------------------ */
+/* dup_mmap(mm, oldmm) -> int - before helper restores parent's shadow    */
+/* PTEs so the child never inherits a shadow PFN.                         */
+	.globl	shadow_dup_stub
+	.type	shadow_dup_stub, %function
+shadow_dup_stub:
+	SH_SAVE_ARGS
+	ldr	x0, [sp, #8]           /* oldmm (parent) */
+	bl	shadow_dup_before
+	SH_RESTORE_ARGS
+	ldr	x16, =shadow_dup_tramp
+	ldr	x16, [x16]
+	blr	x16
+	ldr	x30, [sp, #152]
+	add	sp, sp, #208
+	ret
+	.size	shadow_dup_stub, . - shadow_dup_stub

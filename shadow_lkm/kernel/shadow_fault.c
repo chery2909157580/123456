@@ -1,36 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * shadow_fault.c - do_page_fault interception + BRK/single-step state machine.
+ * shadow_fault.c - do_page_fault interception.
  *
- * do_page_fault(far, esr, regs) runs in the fault path.  We intercept BEFORE
- * the original: for a tracked VA:
- *   - instruction abort (exec) -> flip PTE to shadow (--x), consume fault
- *   - data abort (read)        -> flip PTE to original (r--), consume fault
- *   - write                    -> leave to original (or tear down)
- * For anything else we call the trampoline (real do_page_fault).
- *
- * The trampoline form is required so a PAC/prologue entry is replayed
- * correctly; see shadow_stub.S.
+ * do_page_fault(far, esr, regs).  We intercept BEFORE the original via a
+ * PAC-safe assembly stub.  Only PERMISSION faults on a tracked VA are ours:
+ *   - instruction abort (exec) on ORIGINAL -> flip to SHADOW_X
+ *   - data abort (read) on SHADOW_X        -> flip to ORIGINAL
+ *   - write on tracked VA                  -> tear down this mm's shadows
+ * Everything else falls through to the real do_page_fault via the trampoline.
  */
 
 #include <linux/mm.h>
-#include <linux/mm_types.h>
 #include <linux/sched.h>
-#include <linux/ptrace.h>
 #include <linux/kallsyms.h>
 #include <asm/esr.h>
 #include <asm/ptrace.h>
 
 #include "shadow.h"
 
-/* ESR EC helpers, arm64. */
-#define SH_ESR_EC_MASK   (0x3fUL << 26)
-#define SH_ESR_EC(x)     (((x) & SH_ESR_EC_MASK) >> 26)
-#define SH_ESR_WNR       (1UL << 6)
-#define SH_ESR_S1PTW     (1UL << 7)
-#define SH_ESR_CM        (1UL << 8)
-
-/* Trampoline address filled by hk_inline_hook_stub. */
+/* Trampoline slot filled by hk_inline_hook_stub(). */
 unsigned long shadow_df_tramp;
 EXPORT_SYMBOL_GPL(shadow_df_tramp);
 
@@ -40,10 +28,14 @@ static enum sh_fault_access sh_classify(unsigned int esr)
 {
     unsigned int ec = SH_ESR_EC(esr);
 
-    if (ec != SH_ESR_EC_IABT_LOWER && ec != SH_ESR_EC_DABT_LOWER)
+    /* wxshadow: a fault is ours only if it is a permission fault. */
+    if (!SH_ESR_IS_PERM(esr))
         return SH_FAULT_NONE;
+
     if (ec == SH_ESR_EC_IABT_LOWER)
         return SH_FAULT_EXEC;
+    if (ec != SH_ESR_EC_DABT_LOWER)
+        return SH_FAULT_NONE;
     if (esr & SH_ESR_S1PTW)
         return SH_FAULT_NONE;
     if (esr & SH_ESR_CM)
@@ -52,11 +44,9 @@ static enum sh_fault_access sh_classify(unsigned int esr)
 }
 
 /*
- * Called from assembly stub with the ORIGINAL do_page_fault arguments.
+ * Called from the assembly stub with the ORIGINAL do_page_fault arguments.
  * Returns 0 -> fault consumed (stub returns 0, skips original).
- * Returns 1 -> stub must call the trampoline.
- *
- * __nocfi: called from assembly, not through a CFI-checked site.
+ * Returns 1 -> stub jumps to the trampoline (real do_page_fault).
  */
 noinline int shadow_df_before(unsigned long far, unsigned int esr,
                               struct pt_regs *regs)
@@ -64,7 +54,8 @@ noinline int shadow_df_before(unsigned long far, unsigned int esr,
     struct mm_struct *mm;
     struct shadow_page *sp;
     enum sh_fault_access access = sh_classify(esr);
-    unsigned long va = far & SHADOW_PAGE_MASK;
+    unsigned long va = far & PAGE_MASK;
+    enum shadow_page_state st;
     int rc;
 
     if (access == SH_FAULT_NONE)
@@ -78,24 +69,31 @@ noinline int shadow_df_before(unsigned long far, unsigned int esr,
     if (!sp)
         return 1;
 
-    if (access == SH_FAULT_EXEC && sp->state == SH_STATE_ORIGINAL) {
-        rc = shadow_switch_pte(mm, va, true);   /* -> shadow, --x */
+    spin_lock(&shadow_lock);
+    st = sp->state;
+    spin_unlock(&shadow_lock);
+
+    if (access == SH_FAULT_EXEC && st == SH_STATE_ORIGINAL) {
+        rc = shadow_switch_pte(sp, true);
         shadow_page_put(sp);
         return rc == 0 ? 0 : 1;
     }
-    if (access == SH_FAULT_READ && sp->state == SH_STATE_SHADOW) {
-        rc = shadow_switch_pte(mm, va, false);  /* -> original, r-- */
+    if (access == SH_FAULT_READ && st == SH_STATE_SHADOW_X) {
+        rc = shadow_switch_pte(sp, false);
         shadow_page_put(sp);
         return rc == 0 ? 0 : 1;
     }
     if (access == SH_FAULT_WRITE) {
-        /* A write to the tracked page: tear the hook down to stay safe. */
-        shadow_teardown_mm(mm);
+        /* A write to a tracked page: retire all this mm's shadows to be safe. */
         shadow_page_put(sp);
-        return 1;
+        shadow_teardown_mm(mm);
+        return 1;                  /* let the real fault handler do the write */
     }
 
     shadow_page_put(sp);
     return 1;
 }
 EXPORT_SYMBOL_GPL(shadow_df_before);
+
+void shadow_fault_init(void) { }
+void shadow_fault_exit(void) { }

@@ -1,115 +1,125 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * shadow_lkm - read/execute separated shadow pages, standard LKM port.
+ * shadow_lkm - read/execute split shadow pages, standard LKM port of
+ * KernelPatch's wxshadow.  Semantics mirror wxshadow 1.1.0:
  *
- * Mechanism (same as wxshadow, KPM dependency removed):
- *   one user VA maps either
- *     - the original page, r-- (PTE_UXN set): what readers/GUP see, or
- *     - a shadow page,   --x (PTE_UXN clear): what the CPU executes.
- *   do_page_fault switches on instruction vs data abort; follow_page_pte
- *   forces GUP (/proc/pid/mem, process_vm_readv, ptrace) back to original.
+ *   one user VA maps one of three physical pages / permissions:
+ *     SHADOW_X  -> patched copy, --x (prot=0: no PTE_USER, UXN clear)
+ *     ORIGINAL  -> original page, r-- (PTE_USER|RDONLY|UXN)
+ *     STEPPING  -> original page, r-x (PTE_USER|RDONLY, UXN clear)
  *
- * Research PoC. Not a shipping module.
+ *   do_page_fault: read fault on SHADOW_X -> ORIGINAL; exec fault on
+ *                  ORIGINAL -> SHADOW_X.  Only permission faults count.
+ *   BRK (imm=0x007) on SHADOW_X -> STEPPING + single-step; step -> SHADOW_X.
+ *   follow_page_pte: GUP read of SHADOW_X temporarily resolves to ORIGINAL.
+ *
+ * Per-process granularity: pages are keyed by (mm, va).  No process is
+ * affected until it is explicitly injected via /proc/shadow_ctl.
  */
 
-#ifndef SHADOW_LKM_SHADOW_H
-#define SHADOW_LKM_SHADOW_H
+#ifndef _SHADOW_LKM_SHADOW_H_
+#define _SHADOW_LKM_SHADOW_H_
 
 #include <linux/types.h>
 #include <linux/list.h>
 #include <linux/spinlock.h>
-#include <linux/mutex.h>
+#include <linux/mm_types.h>
 
-#define SHADOW_PAGE_SHIFT 12
-#define SHADOW_PAGE_SIZE  (1UL << SHADOW_PAGE_SHIFT)
-#define SHADOW_PAGE_MASK  (~(SHADOW_PAGE_SIZE - 1))
+#define SH_PTE_VALID          (1UL << 0)
+#define SH_PTE_TYPE_PAGE      (3UL << 0)
+#define SH_PTE_USER           (1UL << 6)   /* AP[1] */
+#define SH_PTE_RDONLY         (1UL << 7)   /* AP[2] */
+#define SH_PTE_SHARED         (3UL << 8)
+#define SH_PTE_AF             (1UL << 10)
+#define SH_PTE_NG             (1UL << 11)
+#define SH_PTE_ATTRINDX_NORMAL (0UL << 2)
+#define SH_PTE_UXN            (1UL << 54)
 
-/* AArch64 stage-1 PTE bits (Linux encoding). */
-#define SH_PTE_VALID        (1UL << 0)
-#define SH_PTE_TYPE_PAGE    (3UL << 0)
-#define SH_PTE_USER         (1UL << 6)   /* EL0 accessible (AP[1]) */
-#define SH_PTE_RDONLY       (1UL << 7)   /* AP[2]: read-only */
-#define SH_PTE_SHARED       (3UL << 8)
-#define SH_PTE_AF           (1UL << 10)
-#define SH_PTE_NG           (1UL << 11)
-#define SH_PTE_UXN          (1UL << 54)  /* unprivileged execute-never */
-#define SH_PTE_ATTRINDX_MASK (7UL << 2)
+/* Permissions passed to shadow_build_pte (wxshadow make_pte semantics). */
+#define SH_PROT_SHADOW   (0UL)                          /* --x */
+#define SH_PROT_STEPPING (SH_PTE_USER | SH_PTE_RDONLY)  /* r-x */
+#define SH_PROT_ORIGINAL (SH_PTE_USER | SH_PTE_RDONLY | SH_PTE_UXN) /* r-- */
+#define SH_PROT_RESTORE  (SH_PTE_USER | SH_PTE_RDONLY)  /* r-x baseline */
 
-/* AArch64 ESR EC codes for faults we care about. */
-#define SH_ESR_EC_IABT_LOWER  0x20  /* instruction abort, EL0 */
-#define SH_ESR_EC_DABT_LOWER  0x24  /* data abort, EL0 */
+#define SH_BRK_IMM        0x007u
+#define SH_BRK_INSN       (0xd4200000u | (SH_BRK_IMM << 5)) /* brk #7 */
 
-/* prctl option namespace: "WX" magic, keep wxshadow's ABI. */
-#define SH_PR_SET_PATCH      0x57580006
-#define SH_PR_RELEASE        0x57580008
-#define SH_PR_QUERY          0x57580009
-
-/* Maximum patched pages tracked at once. */
 #define SHADOW_MAX_PAGES 64
 
+/* ARM64 ESR */
+#define SH_ESR_EC_SHIFT   26
+#define SH_ESR_EC_MASK    (0x3fUL << SH_ESR_EC_SHIFT)
+#define SH_ESR_EC(esr)    (((esr) & SH_ESR_EC_MASK) >> SH_ESR_EC_SHIFT)
+#define SH_ESR_WNR        (1UL << 6)
+#define SH_ESR_S1PTW      (1UL << 7)
+#define SH_ESR_CM         (1UL << 8)
+#define SH_ESR_IABT_LOWER 0x20
+#define SH_ESR_DABT_LOWER 0x24
+/* Data Abort FSC permission fault: (FSC & 0x3c) == 0x0c */
+#define SH_ESR_IS_PERM(esr) ((((esr) & 0x3f) & 0x3c) == 0x0c)
+
 enum shadow_page_state {
-    SH_STATE_ORIGINAL = 0,  /* VA -> original, r-- */
-    SH_STATE_SHADOW,        /* VA -> shadow, --x */
+    SH_STATE_NONE = 0,
+    SH_STATE_ORIGINAL,   /* VA -> original r-- */
+    SH_STATE_SHADOW_X,   /* VA -> shadow   --x */
+    SH_STATE_STEPPING,   /* VA -> original r-x, one instruction stepping */
 };
 
-/*
- * One shadowed page. pte_original is the EL0 PTE snapshot with UXN set
- * (readable, non-executable). pte_shadow has UXN clear and its PFN points
- * at the patched copy.
- */
 struct shadow_page {
     struct list_head list;
     struct mm_struct *mm;
     unsigned long va;              /* page-aligned user virtual address */
 
     unsigned long pfn_original;
-    u64 pte_original;             /* r-- PTE (original PFN) */
     unsigned long pfn_shadow;
-    void *shadow_kva;             /* vmalloc'd patched copy */
-    u64 pte_shadow;              /* --x PTE (shadow PFN) */
+    void *shadow_kva;              /* page_address() of the shadow page */
+
+    /* Snapshots built from the ORIGINAL pte's attribute bits. */
+    u64 pte_original;             /* r-- (hidden original) */
+    u64 pte_shadow;               /* --x (patched shadow) */
+    u64 pte_stepping;            /* r-x (original, executable for one insn) */
+    u64 pte_restore;             /* r-x baseline for release */
 
     enum shadow_page_state state;
-    unsigned int refs;
+    struct task_struct *stepping_task;
+    unsigned int refs;            /* list ref = 1 + find_page refs */
     bool dead;
 };
 
-/* Kernel symbol pointers, resolved at init via kallsyms. */
+/* Kernel symbols resolved at init through kallsyms_on_each_symbol. */
 struct shadow_ksyms {
     unsigned long do_page_fault;
     unsigned long follow_page_pte;
     unsigned long exit_mmap;
     unsigned long dup_mmap;
-    unsigned long set_pte_at;
-    unsigned long flush_tlb_page;
-    unsigned long flush_tlb_range;
-    unsigned long register_user_break_hook;
-    unsigned long register_user_step_hook;
     unsigned long user_enable_single_step;
     unsigned long user_disable_single_step;
+    unsigned long register_user_break_hook;
+    unsigned long register_user_step_hook;
+    unsigned long unregister_user_break_hook;
+    unsigned long unregister_user_step_hook;
 };
 
 extern struct shadow_ksyms shadow_ksym;
-
-/* shadow_main.c */
 extern struct list_head shadow_pages;
 extern spinlock_t shadow_lock;
 
-/* PTE prot values (wxshadow semantics). */
-#define SH_PROT_ORIGINAL (SH_PTE_USER | SH_PTE_RDONLY | SH_PTE_UXN) /* r-- */
-#define SH_PROT_STEPPING (SH_PTE_USER | SH_PTE_RDONLY)             /* r-x */
-#define SH_PROT_SHADOW   (0UL)                                     /* --x */
+/* symbol_resolver.c */
+unsigned long shadow_lookup_symbol(const char *name);
+unsigned long shadow_hk_resolve(const char *name);
 
 /* shadow_pgtable.c */
-u64 shadow_build_pte(unsigned long pfn, u64 prot);
-int shadow_walk_ptep(struct mm_struct *mm, unsigned long va, pte_t **ptep_out,
-                     spinlock_t **ptl_out);
+u64 shadow_build_pte(unsigned long pfn, u64 attr_base, u64 prot);
 int shadow_install_page(struct mm_struct *mm, unsigned long va,
                         const void *patch, unsigned int len, unsigned int off);
-void shadow_free_page(struct shadow_page *sp);
 struct shadow_page *shadow_find_page(struct mm_struct *mm, unsigned long va);
 void shadow_page_put(struct shadow_page *sp);
-int shadow_switch_pte(struct mm_struct *mm, unsigned long va, bool to_shadow);
+void shadow_free_page(struct shadow_page *sp);
+int shadow_switch_pte(struct shadow_page *sp, bool to_shadow);
+int shadow_begin_stepping(struct shadow_page *sp, struct task_struct *task);
+int shadow_finish_stepping(struct shadow_page *sp, struct task_struct *task);
 void shadow_teardown_mm(struct mm_struct *mm);
+void shadow_teardown_all(void);
 
 /* shadow_fault.c */
 void shadow_fault_init(void);
@@ -119,8 +129,8 @@ void shadow_fault_exit(void);
 void shadow_gup_init(void);
 void shadow_gup_exit(void);
 
-/* shadow_patch.c - user patch writer into shadow copy */
-int shadow_write_patch(struct shadow_page *sp, const void *src,
-                       unsigned int off, unsigned int len);
+/* shadow_bp.c - BRK / single-step handlers */
+void shadow_bp_init(void);
+void shadow_bp_exit(void);
 
-#endif /* SHADOW_LKM_SHADOW_H */
+#endif /* _SHADOW_LKM_SHADOW_H_ */

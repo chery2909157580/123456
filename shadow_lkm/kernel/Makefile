@@ -5,7 +5,7 @@
 obj-m += shadow_lkm.o
 
 shadow_lkm-objs := shadow_main.o shadow_pgtable.o shadow_fault.o shadow_gup.o \
-                   shadow_stub.o symbol_resolver.o
+                   shadow_bp.o shadow_stub.o symbol_resolver.o
 
 # HooKern inline engine (PAC-safe stub form), reused from the SUSFS LKM.
 shadow_lkm-objs += HooKern/hk.o HooKern/hk_ksym.o HooKern/hk_patch.o \
