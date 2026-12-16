@@ -1,0 +1,6 @@
+{
+  global:
+    zn_module;
+  local:
+    *;
+};
