@@ -1,49 +1,6 @@
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_main.o
-/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:45:40: error: redefinition of 'hk_exit' as different kind of symbol
-static struct hk_inline hk_df, hk_fpt, hk_exit, hk_dup;
-                                       ^
-/__w/123456/123456/shadow_lkm/kernel/HooKern/hk.h:75:6: note: previous definition is here
-void hk_exit(void);
-     ^
-/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:216:30: error: incompatible pointer types passing 'void (*)(void)' to parameter of type 'struct hk_inline *' [-Werror,-Wincompatible-pointer-types]
-    rc = hk_inline_hook_stub(&hk_exit, "exit_mmap",
-                             ^~~~~~~~
-/__w/123456/123456/shadow_lkm/kernel/HooKern/hk_inline.h:72:43: note: passing argument to parameter 'h' here
-int hk_inline_hook_stub(struct hk_inline *h, const char *sym,
-                                          ^
-/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:236:50: error: incompatible pointer types passing 'void (*)(void)' to parameter of type 'struct hk_inline *' [-Werror,-Wincompatible-pointer-types]
-    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_exit);
-                                                 ^~~~~~~~
-/__w/123456/123456/shadow_lkm/kernel/HooKern/hk_inline.h:93:41: note: passing argument to parameter 'h' here
-void hk_inline_unhook(struct hk_inline *h);
-                                        ^
-/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:253:50: error: incompatible pointer types passing 'void (*)(void)' to parameter of type 'struct hk_inline *' [-Werror,-Wincompatible-pointer-types]
-    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_exit);
-                                                 ^~~~~~~~
-/__w/123456/123456/shadow_lkm/kernel/HooKern/hk_inline.h:93:41: note: passing argument to parameter 'h' here
-void hk_inline_unhook(struct hk_inline *h);
-                                        ^
-4 errors generated.
-make[2]: *** [/opt/ddk/src/android12-5.10/scripts/Makefile.build:273: /__w/123456/123456/shadow_lkm/kernel/shadow_main.o] Error 1
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_pgtable.o
-/__w/123456/123456/shadow_lkm/kernel/shadow_pgtable.c:169:5: error: implicit declaration of function 'flush_icache_range' is invalid in C99 [-Werror,-Wimplicit-function-declaration]
-    flush_icache_range((unsigned long)page_address(shadow_pg),
-    ^
-/__w/123456/123456/shadow_lkm/kernel/shadow_pgtable.c:169:5: note: did you mean 'flush_tlb_range'?
-/opt/ddk/src/android12-5.10/arch/arm64/include/asm/tlbflush.h:363:20: note: 'flush_tlb_range' declared here
-static inline void flush_tlb_range(struct vm_area_struct *vma,
-                   ^
-1 error generated.
-make[2]: *** [/opt/ddk/src/android12-5.10/scripts/Makefile.build:273: /__w/123456/123456/shadow_lkm/kernel/shadow_pgtable.o] Error 1
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_fault.o
-/__w/123456/123456/shadow_lkm/kernel/shadow_fault.c:35:15: error: use of undeclared identifier 'SH_ESR_EC_IABT_LOWER'
-    if (ec == SH_ESR_EC_IABT_LOWER)
-              ^
-/__w/123456/123456/shadow_lkm/kernel/shadow_fault.c:37:15: error: use of undeclared identifier 'SH_ESR_EC_DABT_LOWER'
-    if (ec != SH_ESR_EC_DABT_LOWER)
-              ^
-2 errors generated.
-make[2]: *** [/opt/ddk/src/android12-5.10/scripts/Makefile.build:273: /__w/123456/123456/shadow_lkm/kernel/shadow_fault.o] Error 1
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_gup.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_bp.o
   AS [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_stub.o
@@ -53,8 +10,8 @@ make[2]: *** [/opt/ddk/src/android12-5.10/scripts/Makefile.build:273: /__w/12345
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/HooKern/hk_patch.o
   AS [M]  /__w/123456/123456/shadow_lkm/kernel/HooKern/hk_flush.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/HooKern/hk_inline.o
-make[2]: Target '__build' not remade because of errors.
-make[1]: *** [/opt/ddk/src/android12-5.10/Makefile:1944: /__w/123456/123456/shadow_lkm/kernel] Error 2
-make[1]: Target 'modules' not remade because of errors.
-make: *** [/opt/ddk/src/android12-5.10/Makefile:192: __sub-make] Error 2
-make: Target 'modules' not remade because of errors.
+  AR [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.o
+  LTO [M] /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.lto.o
+  MODPOST /__w/123456/123456/shadow_lkm/kernel/Module.symvers
+  CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.mod.o
+  LD [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.ko
