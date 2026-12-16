@@ -87,21 +87,33 @@ void _start(void)
 
     b = (unsigned char *)p;
 
-    /* orig: mov w0,#0x41 ; ret = 41 00 80 52 c0 03 5f d6 */
-    b[0]=0x41; b[1]=0x00; b[2]=0x80; b[3]=0x52;
-    b[4]=0xc0; b[5]=0x03; b[6]=0x5f; b[7]=0xd6;
+    /* orig = mov w0,#0x41 ; str w0,[x1] ; ret
+     *   20 08 80 52  20 00 00 b9  c0 03 5f d6
+     * exec stores 0x41 into *x1; a shadow patch of the first word to
+     *   mov w0,#0x42 (40 08 80 52) makes exec store 0x42 while reads
+     * of the first word must still see 0x52800820 (the original).
+     */
+    b[0]=0x20; b[1]=0x08; b[2]=0x80; b[3]=0x52;
+    b[4]=0x20; b[5]=0x00; b[6]=0x00; b[7]=0xb9;
+    b[8]=0xc0; b[9]=0x03; b[10]=0x5f; b[11]=0xd6;
     asm volatile("dc cvau, %0; dsb ish; ic ivau, %0; dsb ish; isb"
                  :: "r"(p) : "memory");
 
     puts_("TARGET_VA=", 10);
     puthex(p);
-    puts_("MODE=dynamic", 11);
+    puts_("MODE=dynamic", 12);
 
     for (;;) {
-        int r = ((int (*)(void))p)();
-        puts_("exec_result=", 12);
-        puthex((ulong)(unsigned int)r);
-        puts_("bytes=", 6);
+        volatile ulong out = 0;
+        register ulong x1 asm("x1") = (ulong)&out;
+        /* blr p with x1=&out; the callee's `str w0,[x1]` writes out.
+         * clobber x30 so the compiler keeps a valid LR.  out is read
+         * from memory after, not via an output constraint.
+         */
+        asm volatile("blr %1" :: "r"(x1), "r"(p) : "x30", "memory");
+        puts_("exec_wrote=", 12);
+        puthex(out);
+        puts_("first_word=", 11);
         puthex(*(ulong *)b);
         sleep_1s();
     }

@@ -1,6 +1,6 @@
 name: build-shadow-lkm
 
-# Retrigger: probe uses kernel-assigned VA (39-bit device; fixed VA overflowed).
+# Retrigger: probe uses mov+str exec semantics and correct MOVZ immediates.
 
 # Compiles the shadow-page PoC LKM against the android12-5.10 GKI DDK image
 # (the same image that builds kernelsu.ko / susfs_guard_lkm.ko on target).
