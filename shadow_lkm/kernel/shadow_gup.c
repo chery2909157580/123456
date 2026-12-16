@@ -126,8 +126,8 @@ noinline void shadow_fpt_after(struct sh_gup_state *st)
     if (!st || !st->swapped || !st->sp)
         return;
 
-    /* Re-lock and restore; the PTE is still mapped in our mm. */
-    set_pte_at(st->sp->mm, st->sp->va, st->ptep, __pte(st->pte_shadow));
+    /* Restore the shadow PTE; the target's TLB still caches the exec mapping. */
+    set_pte_at(st->sp->mm, st->sp->va, st->ptep, __pte(st->sp->pte_shadow));
     shadow_page_put(st->sp);
     st->swapped = false;
     st->sp = NULL;

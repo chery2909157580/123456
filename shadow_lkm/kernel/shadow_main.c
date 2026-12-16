@@ -33,6 +33,10 @@ MODULE_VERSION("0.1-poc");
 extern void shadow_df_stub(void);
 extern void shadow_fpt_stub(void);
 
+/* Trampoline slots filled by hk_inline_hook_stub(). */
+extern unsigned long shadow_df_tramp;
+extern unsigned long shadow_fpt_tramp;
+
 /* Symbol resolver from symbol_resolver.c. */
 extern unsigned long shadow_hk_resolve(const char *name);
 extern unsigned long shadow_lookup_symbol(const char *name);

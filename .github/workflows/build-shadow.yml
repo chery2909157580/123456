@@ -71,6 +71,7 @@ jobs:
         if: always()
         run: |
           set +e
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config user.name "ci-build"
           git config user.email "ci@local"
           git add -f ci-out
