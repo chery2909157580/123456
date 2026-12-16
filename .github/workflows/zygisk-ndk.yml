@@ -36,8 +36,8 @@ jobs:
           set -euxo pipefail
           TP="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
           cd zygisk_ndk
-          "$TP/aarch64-linux-android24-clang++" -O2 -Wall -fPIC -fvisibility=hidden -fno-rtti -nostdlib++ \
-            -ffunction-sections -fdata-sections -I. module_std.cpp \
+          "$TP/aarch64-linux-android24-clang++" -O2 -Wall -fPIC -fvisibility=hidden -fno-rtti -static-libstdc++ \
+            -ffunction-sections -fdata-sections -I. module_official.cpp \
             -shared -Wl,--gc-sections -Wl,--version-script=export_std.map \
             -o libzygisk_std_bionic.so
           file libzygisk_std_bionic.so
