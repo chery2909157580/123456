@@ -3,23 +3,27 @@
  * and compiler builtins so it builds with -nostdinc against clang's own
  * headers.  Verifies read/execute split on a shadow-patched page.
  *
- * Flow (two-phase, fixed VA so both runs get the same page):
- *   run 1 (no arg): mmap RWX at PROBE_VA, write `mov w0,#0x41; ret`,
- *                   print PID and VA, call the function (expect 0x41).
- *   root: echo "install <pid> <va> 0 42008052" > /proc/shadow_ctl
- *         (patches first 4 bytes to mov w0,#0x42 in the shadow copy)
- *   run 2 (any arg): re-mmap MAP_FIXED at PROBE_VA (fresh original bytes),
- *                   exec -> should return 0x42 (shadow),
- *                   read byte0 -> should be 0x41 (original).
+ * The process stays alive and re-executes the same fixed-VA function once per
+ * second.  Root injects while it is running, so the (mm, va) tracking key
+ * stays valid and no re-mmap happens.
+ *
+ *   no arg : shadow patch `mov w0,#0x42` -> exec returns 0x42, reads see 0x41
+ *   any arg: shadow patch `brk #7` -> BRK/step replays the original
+ *            `mov w0,#0x41`, exec returns 0x41, dmesg records the trap
  */
 
 typedef unsigned long ulong;
 
 #define PROBE_VA 0x700000000000UL
 #define SYS_write 64
-#define SYS_exit  93
 #define SYS_getpid 172
 #define SYS_mmap 222
+#define SYS_nanosleep 35
+
+struct probe_timespec {
+    long tv_sec;
+    long tv_nsec;
+};
 
 static long sys_call(ulong n, ulong a0, ulong a1, ulong a2, ulong a3,
                      ulong a4, ulong a5)
@@ -54,24 +58,35 @@ static void puthex(ulong v)
     sys_call(SYS_write, 1, (ulong)buf, 19, 0, 0, 0);
 }
 
-static ulong dec2ulong(const char *s)
+static inline ulong get_sp(void)
 {
-    ulong v = 0;
-    while (*s >= '0' && *s <= '9')
-        v = v * 10 + (*s++ - '0');
-    return v;
+    ulong sp;
+    asm volatile("mov %0, sp" : "=r"(sp));
+    return sp;
+}
+
+static void sleep_1s(void)
+{
+    struct probe_timespec ts;
+    ts.tv_sec = 1;
+    ts.tv_nsec = 0;
+    sys_call(SYS_nanosleep, (ulong)&ts, 0, 0, 0, 0, 0);
 }
 
 void _start(void)
 {
+    ulong sp = get_sp();
+    ulong argc = *(ulong *)sp;
+    bool brk_mode = argc > 1;
+
     /* mmap(PROBE_VA, 4096, RWX, MAP_PRIVATE|ANON|FIXED, -1, 0) */
     ulong p = (ulong)sys_call(SYS_mmap, PROBE_VA, 4096, 7, 0x12 | 0x10,
                               (ulong)-1, 0);
     unsigned char *b = (unsigned char *)p;
+
     /* orig: mov w0,#0x41 ; ret = 41 00 80 52 c0 03 5f d6 */
     b[0]=0x41; b[1]=0x00; b[2]=0x80; b[3]=0x52;
     b[4]=0xc0; b[5]=0x03; b[6]=0x5f; b[7]=0xd6;
-    /* no __clear_cache: -nostdlib has no libgcc; icache flush emitted below */
     asm volatile("dc cvau, %0; dsb ish; ic ivau, %0; dsb ish; isb"
                  :: "r"(p) : "memory");
 
@@ -79,12 +94,14 @@ void _start(void)
     puthex((ulong)sys_call(SYS_getpid, 0,0,0,0,0,0));
     puts_("TARGET_VA=", 10);
     puthex(p);
+    puts_(brk_mode ? "MODE=brk" : "MODE=patch", 8);
 
-    int r = ((int (*)(void))p)();
-    puts_("exec_result=", 12);
-    puthex((ulong)(unsigned int)r);
-    puts_("byte0=", 6);
-    puthex(b[0]);
-    /* with arg present, report post-patch expectations */
-    sys_call(SYS_exit, 0, 0, 0, 0, 0, 0);
+    for (;;) {
+        int r = ((int (*)(void))p)();
+        puts_("exec_result=", 12);
+        puthex((ulong)(unsigned int)r);
+        puts_("byte0=", 6);
+        puthex(b[0]);
+        sleep_1s();
+    }
 }
