@@ -7,15 +7,8 @@ In file included from /usr/include/stdio.h:437:
 typedef __float128 _Float128;
         ^
 1 error generated.
-/usr/bin/aarch64-linux-gnu-ld: cannot find crt1.o: No such file or directory
-/usr/bin/aarch64-linux-gnu-ld: cannot find crti.o: No such file or directory
-/usr/bin/aarch64-linux-gnu-ld: cannot find crtbeginT.o: No such file or directory
-/usr/bin/aarch64-linux-gnu-ld: cannot find -lgcc: No such file or directory
-/usr/bin/aarch64-linux-gnu-ld: have you installed the static version of the gcc library ?
-/usr/bin/aarch64-linux-gnu-ld: cannot find -lgcc_eh: No such file or directory
-/usr/bin/aarch64-linux-gnu-ld: have you installed the static version of the gcc_eh library ?
-/usr/bin/aarch64-linux-gnu-ld: cannot find -lc: No such file or directory
-/usr/bin/aarch64-linux-gnu-ld: have you installed the static version of the c library ?
+/usr/bin/aarch64-linux-gnu-ld: /tmp/probe_nolibc-018e7d.o: in function `_start':
+probe_nolibc.c:(.text+0x48): undefined reference to `__clear_cache'
 clang-12: error: linker command failed with exit code 1 (use -v to see invocation)
-/__w/_temp/0c2f3ebd-c1d1-4977-9700-fa838dedeb92.sh: line 15: aarch64-linux-gnu-gcc: command not found
+/__w/_temp/23727e2f-beae-4002-b604-48e63b58ef7f.sh: line 16: aarch64-linux-gnu-gcc: command not found
 PROBE_BUILD_FAILED
