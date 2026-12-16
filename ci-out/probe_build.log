@@ -1,9 +1,21 @@
 CL=/opt/ddk/clang/clang-r416183b/bin/clang
 /opt/ddk/clang/clang-r416183b/bin
 /usr/aarch64-linux-gnu
-probe/probe.c:19:10: fatal error: 'stdio.h' file not found
-#include <stdio.h>
-         ^~~~~~~~~
+In file included from probe/probe.c:19:
+In file included from /usr/include/stdio.h:437:
+/usr/include/bits/floatn.h:97:9: error: __float128 is not supported on this target
+typedef __float128 _Float128;
+        ^
 1 error generated.
-/__w/_temp/5ebb2cd0-d77c-4234-8be1-84055deb1dae.sh: line 11: aarch64-linux-gnu-gcc: command not found
+/usr/bin/aarch64-linux-gnu-ld: cannot find crt1.o: No such file or directory
+/usr/bin/aarch64-linux-gnu-ld: cannot find crti.o: No such file or directory
+/usr/bin/aarch64-linux-gnu-ld: cannot find crtbeginT.o: No such file or directory
+/usr/bin/aarch64-linux-gnu-ld: cannot find -lgcc: No such file or directory
+/usr/bin/aarch64-linux-gnu-ld: have you installed the static version of the gcc library ?
+/usr/bin/aarch64-linux-gnu-ld: cannot find -lgcc_eh: No such file or directory
+/usr/bin/aarch64-linux-gnu-ld: have you installed the static version of the gcc_eh library ?
+/usr/bin/aarch64-linux-gnu-ld: cannot find -lc: No such file or directory
+/usr/bin/aarch64-linux-gnu-ld: have you installed the static version of the c library ?
+clang-12: error: linker command failed with exit code 1 (use -v to see invocation)
+/__w/_temp/0c2f3ebd-c1d1-4977-9700-fa838dedeb92.sh: line 15: aarch64-linux-gnu-gcc: command not found
 PROBE_BUILD_FAILED
