@@ -172,9 +172,54 @@ static pte_t *sh_pte_walk(struct mm_struct *mm, unsigned long va,
     if (pud_none(*pud) || pud_bad(*pud))
         return NULL;
     pmd = pmd_offset(pud, va);
-    if (pmd_none(*pmd) || pmd_trans_huge(*pmd) || pmd_bad(*pmd))
+    if (pmd_none(*pmd) || pmd_bad(*pmd))
         return NULL;
     return pte_offset_map_lock(mm, pmd, va, ptl);
+}
+
+/*
+ * Resolve the struct page backing va, handling THP huge pmds (the packer
+ * blob may be THP-collapsed; skipping trans_huge pmds made the sweeper scan
+ * nothing).  Read-only peek - no install from here, install_page re-walks.
+ */
+static struct page *sh_page_at(struct mm_struct *mm, unsigned long va)
+{
+    pgd_t *pgd = pgd_offset(mm, va);
+    p4d_t *p4d;
+    pud_t *pud;
+    pmd_t *pmd;
+    pte_t *ptep;
+    spinlock_t *ptl;
+    unsigned long pfn;
+    struct page *pg = NULL;
+
+    if (pgd_none(*pgd) || pgd_bad(*pgd))
+        return NULL;
+    p4d = p4d_offset(pgd, va);
+    if (p4d_none(*p4d) || p4d_bad(*p4d))
+        return NULL;
+    pud = pud_offset(p4d, va);
+    if (pud_none(*pud) || pud_bad(*pud))
+        return NULL;
+    pmd = pmd_offset(pud, va);
+    if (pmd_none(*pmd) || pmd_bad(*pmd))
+        return NULL;
+    if (pmd_trans_huge(*pmd)) {
+        pfn = pmd_pfn(*pmd) + ((va & ~PMD_MASK) >> PAGE_SHIFT);
+        if (pfn_valid(pfn))
+            pg = pfn_to_page(pfn);
+        return pg;
+    }
+    ptep = pte_offset_map_lock(mm, pmd, va, &ptl);
+    if (!ptep)
+        return NULL;
+    if (pte_present(*ptep)) {
+        pfn = pte_pfn(*ptep);
+        if (pfn_valid(pfn))
+            pg = pfn_to_page(pfn);
+    }
+    pte_unmap_unlock(ptep, ptl);
+    return pg;
 }
 
 static void sweep_mm(struct mm_struct *mm)
@@ -209,26 +254,13 @@ static void sweep_mm(struct mm_struct *mm)
          * (trampoline segment).  Writes to a shadowed page take the df
          * WRITE path (teardown + resweep), so churn is bounded. */
         for (a = vma->vm_start; a < vma->vm_end; a += PAGE_SIZE) {
-            pte_t *ptep;
-            spinlock_t *ptl;
             struct shadow_page *sp;
-            unsigned long pfn;
+            struct page *pg;
             void *kva;
             int i, installed = 0;
 
-            ptep = sh_pte_walk(mm, a, &ptl);
-            if (!ptep) {
-                a = ALIGN(a + 1, PMD_SIZE) - PAGE_SIZE;  /* hole: skip pmd */
-                continue;
-            }
-            if (!(pte_val(*ptep) & SH_PTE_VALID) ||
-                !(pte_val(*ptep) & SH_PTE_AF)) {
-                pte_unmap_unlock(ptep, ptl);
-                continue;
-            }
-            pfn = (pte_val(*ptep) & 0x0000fffffffff000UL) >> PAGE_SHIFT;
-            pte_unmap_unlock(ptep, ptl);
-            if (!pfn_valid(pfn))
+            pg = sh_page_at(mm, a);
+            if (!pg)
                 continue;
 
             sp = shadow_find_page(mm, a);
@@ -237,7 +269,7 @@ static void sweep_mm(struct mm_struct *mm)
                 continue;                   /* already shadowed */
             }
 
-            kva = kmap_atomic(pfn_to_page(pfn));
+            kva = kmap_atomic(pg);
             for (i = 0; i < nsig && !installed; i++) {
                 const u8 *hit = sh_memmem(kva, PAGE_SIZE, sigbuf[i],
                                           siglens[i]);
