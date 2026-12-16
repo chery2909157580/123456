@@ -32,9 +32,9 @@ static enum sh_fault_access sh_classify(unsigned int esr)
     if (!SH_ESR_IS_PERM(esr))
         return SH_FAULT_NONE;
 
-    if (ec == SH_ESR_EC_IABT_LOWER)
+    if (ec == SH_ESR_IABT_LOWER)
         return SH_FAULT_EXEC;
-    if (ec != SH_ESR_EC_DABT_LOWER)
+    if (ec != SH_ESR_DABT_LOWER)
         return SH_FAULT_NONE;
     if (esr & SH_ESR_S1PTW)
         return SH_FAULT_NONE;

@@ -42,7 +42,7 @@ extern unsigned long shadow_fpt_tramp;   /* defined in shadow_gup.c */
 unsigned long shadow_exit_mmap_tramp;
 unsigned long shadow_dup_tramp;
 
-static struct hk_inline hk_df, hk_fpt, hk_exit, hk_dup;
+static struct hk_inline hk_df, hk_fpt, hk_ex, hk_dup;
 
 /* ---- before helpers called from assembly stubs ------------------------ */
 
@@ -213,7 +213,7 @@ static int __init shadow_init(void)
     if (rc)
         pr_warn("shadow_lkm: hook follow_page_pte failed %d (GUP hide off)\n", rc);
 
-    rc = hk_inline_hook_stub(&hk_exit, "exit_mmap",
+    rc = hk_inline_hook_stub(&hk_ex, "exit_mmap",
                              (unsigned long)shadow_exit_mmap_stub,
                              &shadow_exit_mmap_tramp);
     if (rc)
@@ -233,7 +233,7 @@ static int __init shadow_init(void)
     return 0;
 
 out_unhook:
-    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_exit);
+    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_ex);
     if (shadow_fpt_tramp) hk_inline_unhook(&hk_fpt);
     hk_inline_unhook(&hk_df);
     shadow_bp_exit();
@@ -250,7 +250,7 @@ static void __exit shadow_exit(void)
     shadow_bp_exit();
     shadow_teardown_all();
 
-    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_exit);
+    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_ex);
     if (shadow_fpt_tramp) hk_inline_unhook(&hk_fpt);
     hk_inline_unhook(&hk_df);
     hk_exit();
