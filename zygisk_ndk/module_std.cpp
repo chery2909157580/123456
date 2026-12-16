@@ -99,7 +99,7 @@ inline int Api::getModuleDir(){ return tbl->getModuleDir ? tbl->getModuleDir(tbl
 inline uint32_t Api::getFlags(){ return tbl->getFlags ? tbl->getFlags(tbl->impl) : 0; }
 } // namespace zygisk
 
-#define LOG_PATH "/data/local/tmp/zrs.log"
+#define LOG_PATH "/data/adb/modules/zygisk_riskstub_v2/zrs.log"
 static void logln(const char *s) {
     int fd = open(LOG_PATH, O_WRONLY|O_CREAT|O_APPEND, 0666);
     if (fd < 0) return;
