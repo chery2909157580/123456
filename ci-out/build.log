@@ -1,4 +1,24 @@
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_main.o
+/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:117:13: error: implicit declaration of function 'shadow_hooks_enable' is invalid in C99 [-Werror,-Wimplicit-function-declaration]
+        n = shadow_hooks_enable();
+            ^
+/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:121:9: error: implicit declaration of function 'shadow_hooks_disable' is invalid in C99 [-Werror,-Wimplicit-function-declaration]
+        shadow_hooks_disable();
+        ^
+/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:213:12: error: static declaration of 'shadow_hooks_enable' follows non-static declaration
+static int shadow_hooks_enable(void)
+           ^
+/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:117:13: note: previous implicit declaration is here
+        n = shadow_hooks_enable();
+            ^
+/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:252:13: error: static declaration of 'shadow_hooks_disable' follows non-static declaration
+static void shadow_hooks_disable(void)
+            ^
+/__w/123456/123456/shadow_lkm/kernel/shadow_main.c:121:9: note: previous implicit declaration is here
+        shadow_hooks_disable();
+        ^
+4 errors generated.
+make[2]: *** [/opt/ddk/src/android12-5.10/scripts/Makefile.build:273: /__w/123456/123456/shadow_lkm/kernel/shadow_main.o] Error 1
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_pgtable.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_fault.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_gup.o
@@ -10,8 +30,8 @@
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/HooKern/hk_patch.o
   AS [M]  /__w/123456/123456/shadow_lkm/kernel/HooKern/hk_flush.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/HooKern/hk_inline.o
-  AR [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.o
-  LTO [M] /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.lto.o
-  MODPOST /__w/123456/123456/shadow_lkm/kernel/Module.symvers
-  CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.mod.o
-  LD [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_lkm.ko
+make[2]: Target '__build' not remade because of errors.
+make[1]: *** [/opt/ddk/src/android12-5.10/Makefile:1944: /__w/123456/123456/shadow_lkm/kernel] Error 2
+make[1]: Target 'modules' not remade because of errors.
+make: *** [/opt/ddk/src/android12-5.10/Makefile:192: __sub-make] Error 2
+make: Target 'modules' not remade because of errors.
