@@ -9,6 +9,7 @@
  */
 
 #include "zygisk.hpp"
+#include "zygisk_next_api.h"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -99,3 +100,46 @@ REGISTER_ZYGISK_MODULE(RiskStubModule)
 
 static void companion_handler(int client) { (void)client; }
 REGISTER_ZYGISK_COMPANION(companion_handler)
+
+/* ZN-specific symbol. ZN 1.5.3 only injects "zn modules" (with zn_module +
+ * scope) into app processes; plain zygisk modules stay in the daemon. */
+extern "C" {
+
+static void zn_on_loaded(void *self, const struct ZygiskNextAPI *api) {
+    (void)self;
+    logln("[ZN] onModuleLoaded");
+    if (!api) { logln("[!] null ZN api"); return; }
+    struct ZnSymbolResolver *r = api->newSymbolResolver("libart.so", nullptr);
+    if (!r) { logln("[!] no libart resolver"); return; }
+    void *p = api->symbolLookup(r, "JNI_GetCreatedJavaVMs", false, nullptr);
+    if (!p) { logln("[!] no GetCreatedJavaVMs"); return; }
+    void *vm = nullptr; int nvm = 0;
+    int rc = ((int (*)(void **, int, void *))p)(&vm, 1, nullptr);
+    char b[160];
+    snprintf(b, sizeof(b), "[ZN] getVM rc=%d vm=%p", rc, vm); logln(b);
+    if (rc || !vm) return;
+    void **ivt = *(void ***)vm;
+    void *env = nullptr;
+    rc = ((int (*)(void *, void **, int))ivt[6])(vm, &env, 0x00010006);
+    snprintf(b, sizeof(b), "[ZN] GetEnv rc=%d env=%p", rc, env); logln(b);
+    if (rc || !env) return;
+    void **fns = *(void ***)env;
+    void **slot = &fns[0x6b8 / 8];
+    logp("[ZN] orig RN", *slot);
+    g_orig_rn = *slot;
+    uintptr_t page = (uintptr_t)slot & ~(uintptr_t)4095;
+    if (mprotect((void *)page, 4096, PROT_READ | PROT_WRITE) != 0) {
+        logln("[!] mprotect fail"); return;
+    }
+    *slot = (void *)my_RegisterNatives;
+    mprotect((void *)page, 4096, PROT_READ);
+    logln("[✓] ZN hook installed");
+}
+
+[[gnu::visibility("default")]]
+struct ZygiskNextModule zn_module = {
+    .target_api_version = 1,
+    .onModuleLoaded = zn_on_loaded,
+};
+
+} // extern "C"
