@@ -8,7 +8,7 @@ on:
   push:
     branches: [research/shadow-lkm]
     paths:
-      - 'kernel/**'
+      - 'shadow_lkm/**'
       - '.github/workflows/build-shadow.yml'
   workflow_dispatch:
 
