@@ -176,9 +176,21 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
         return count;
     }
 
-    if (sscanf(kbuf, "%15s %d %lx %d %255s %n",
-               cmd, &pid, &va, &off, hex, &n) < 4)
+    /* Parse the command first: release has only 3 tokens, install/brk have 5. */
+    n = 0;
+    if (sscanf(kbuf, "%15s %n", cmd, &n) < 1)
         return -EINVAL;
+    if (!strcmp(cmd, "release")) {
+        if (sscanf(kbuf + n, "%d %lx", &pid, &va) < 2)
+            return -EINVAL;
+    } else if (!strcmp(cmd, "install") || !strcmp(cmd, "brk")) {
+        int got = sscanf(kbuf + n, "%d %lx %d %255s", &pid, &va, &off, hex);
+        /* "brk <pid> <va> <off>" is valid with no initial patch bytes. */
+        if (got < 3 || (strcmp(cmd, "brk") && got < 4))
+            return -EINVAL;
+    } else {
+        return -EINVAL;
+    }
 
     rcu_read_lock();
     task = find_task_by_vpid(pid);
