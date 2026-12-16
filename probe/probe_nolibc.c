@@ -7,9 +7,10 @@
  * second.  Root injects while it is running, so the (mm, va) tracking key
  * stays valid and no re-mmap happens.
  *
- *   no arg : shadow patch `mov w0,#0x42` -> exec returns 0x42, reads see 0x41
- *   any arg: shadow patch `brk #7` -> BRK/step replays the original
- *            `mov w0,#0x41`, exec returns 0x41, dmesg records the trap
+ * The patch bytes are supplied by root, so the probe does not need argv:
+ *   `install ... 42008052` -> exec returns 0x42, reads see 0x41
+ *   `brk ...`              -> BRK/step replays the original mov w0,#0x41,
+ *                             exec returns 0x41 and dmesg records the trap
  */
 
 typedef unsigned long ulong;
@@ -58,13 +59,6 @@ static void puthex(ulong v)
     sys_call(SYS_write, 1, (ulong)buf, 19, 0, 0, 0);
 }
 
-static inline ulong get_sp(void)
-{
-    ulong sp;
-    asm volatile("mov %0, sp" : "=r"(sp));
-    return sp;
-}
-
 static void sleep_1s(void)
 {
     struct probe_timespec ts;
@@ -75,10 +69,6 @@ static void sleep_1s(void)
 
 void _start(void)
 {
-    ulong sp = get_sp();
-    ulong argc = *(ulong *)sp;
-    int brk_mode = argc > 1;
-
     /* mmap(PROBE_VA, 4096, RWX, MAP_PRIVATE|ANON|FIXED, -1, 0) */
     ulong p = (ulong)sys_call(SYS_mmap, PROBE_VA, 4096, 7, 0x12 | 0x10,
                               (ulong)-1, 0);
@@ -94,7 +84,7 @@ void _start(void)
     puthex((ulong)sys_call(SYS_getpid, 0,0,0,0,0,0));
     puts_("TARGET_VA=", 10);
     puthex(p);
-    puts_(brk_mode ? "MODE=brk" : "MODE=patch", 8);
+    puts_("MODE=dynamic", 11);
 
     for (;;) {
         int r = ((int (*)(void))p)();
