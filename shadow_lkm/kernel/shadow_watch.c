@@ -27,6 +27,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/errno.h>
+#include <linux/highmem.h>
 #include <asm/pgtable.h>
 
 #include "shadow.h"
