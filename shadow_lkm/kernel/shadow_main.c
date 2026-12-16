@@ -43,6 +43,8 @@ unsigned long shadow_exit_mmap_tramp;
 unsigned long shadow_dup_tramp;
 
 static struct hk_inline hk_df, hk_fpt, hk_ex, hk_dup;
+static bool hooks_enabled;
+static bool hk_engine_ready;
 
 /* ---- before helpers called from assembly stubs ------------------------ */
 
@@ -72,6 +74,7 @@ static int sh_proc_show(struct seq_file *m, void *v)
 {
     struct shadow_page *sp;
 
+    seq_printf(m, "hooks_enabled=%d\n", hooks_enabled);
     seq_puts(m, "va               orig_pfn         shadow_pfn       state\n");
     spin_lock(&shadow_lock);
     list_for_each_entry(sp, &shadow_pages, list)
@@ -110,6 +113,14 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
         return -EFAULT;
     kbuf[copy] = 0;
 
+    if (!strcmp(kbuf, "enable\n") || !strcmp(kbuf, "enable")) {
+        n = shadow_hooks_enable();
+        return n < 0 ? n : count;
+    }
+    if (!strcmp(kbuf, "disable\n") || !strcmp(kbuf, "disable")) {
+        shadow_hooks_disable();
+        return count;
+    }
     if (!strcmp(kbuf, "release_all\n") || !strcmp(kbuf, "release_all")) {
         shadow_teardown_all();
         return count;
@@ -132,6 +143,11 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
 
     if (!strcmp(cmd, "install") || !strcmp(cmd, "brk")) {
         unsigned char patch[128];
+
+        if (!hooks_enabled) {
+            mmput(mm);
+            return -EPERM;         /* enable hooks first */
+        }
         int len = (int)strlen(hex) / 2, i;
         bool is_brk = !strcmp(cmd, "brk");
 
@@ -186,74 +202,88 @@ static const struct proc_ops sh_proc_ops = {
 
 static struct proc_dir_entry *sh_proc;
 
-/* ---- init / exit ------------------------------------------------------- */
+/* ---- hook enable/disable (explicit, for safe loading) ------------------ */
 
-static int __init shadow_init(void)
+/*
+ * Loading the module does NOT patch any kernel hot path.  Only an explicit
+ * "enable" write installs the do_page_fault / follow_page_pte / exit_mmap
+ * hooks.  This keeps insmod itself bootloop-safe: if enabling crashes,
+ * a reboot returns to a clean kernel because the module is not auto-loaded.
+ */
+static int shadow_hooks_enable(void)
 {
     struct hk_cfg cfg = { .resolve = shadow_hk_resolve };
     int rc;
 
-    pr_info("shadow_lkm: init v0.2 (per-process read/exec split)\n");
-
-    rc = hk_init(&cfg);
-    if (rc) {
-        pr_err("shadow_lkm: hk_init failed %d\n", rc);
-        return rc;
+    if (hooks_enabled)
+        return 0;
+    if (!hk_engine_ready) {
+        rc = hk_init(&cfg);
+        if (rc) {
+            pr_err("shadow_lkm: hk_init failed %d\n", rc);
+            return rc;
+        }
+        hk_engine_ready = true;
     }
 
     rc = hk_inline_hook_stub(&hk_df, "do_page_fault",
                              (unsigned long)shadow_df_stub, &shadow_df_tramp);
     if (rc) {
         pr_err("shadow_lkm: hook do_page_fault failed %d\n", rc);
-        goto out_hk;
+        return rc;
     }
-
     rc = hk_inline_hook_stub(&hk_fpt, "follow_page_pte",
                              (unsigned long)shadow_fpt_stub, &shadow_fpt_tramp);
     if (rc)
         pr_warn("shadow_lkm: hook follow_page_pte failed %d (GUP hide off)\n", rc);
-
     rc = hk_inline_hook_stub(&hk_ex, "exit_mmap",
                              (unsigned long)shadow_exit_mmap_stub,
                              &shadow_exit_mmap_tramp);
     if (rc)
         pr_warn("shadow_lkm: hook exit_mmap failed %d (exit cleanup off)\n", rc);
 
-    /* dup_mmap fork-guard intentionally NOT installed (see shadow_dup_before). */
     shadow_bp_init();
+    hooks_enabled = true;
+    pr_info("shadow_lkm: HOOKS ENABLED (df=%d fpt=%d exit=%d)\n",
+            !!shadow_df_tramp, !!shadow_fpt_tramp, !!shadow_exit_mmap_tramp);
+    return 0;
+}
 
+static void shadow_hooks_disable(void)
+{
+    if (!hooks_enabled)
+        return;
+    shadow_bp_exit();
+    shadow_teardown_all();
+    if (shadow_exit_mmap_tramp) { hk_inline_unhook(&hk_ex); shadow_exit_mmap_tramp = 0; }
+    if (shadow_fpt_tramp)       { hk_inline_unhook(&hk_fpt); shadow_fpt_tramp = 0; }
+    if (shadow_df_tramp)        { hk_inline_unhook(&hk_df);  shadow_df_tramp = 0; }
+    hooks_enabled = false;
+    pr_info("shadow_lkm: HOOKS DISABLED\n");
+}
+
+/* ---- init / exit ------------------------------------------------------- */
+
+static int __init shadow_init(void)
+{
+    /* Safe load: no kernel hot path is touched until "enable" is written. */
     sh_proc = proc_create("shadow_ctl", 0600, NULL, &sh_proc_ops);
     if (!sh_proc) {
         pr_err("shadow_lkm: proc_create failed\n");
-        rc = -ENOMEM;
-        goto out_unhook;
+        return -ENOMEM;
     }
-
-    pr_info("shadow_lkm: ready; /proc/shadow_ctl up\n");
+    pr_info("shadow_lkm: loaded SAFE (hooks OFF). "
+            "write 'enable' to /proc/shadow_ctl to install hooks.\n");
     return 0;
-
-out_unhook:
-    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_ex);
-    if (shadow_fpt_tramp) hk_inline_unhook(&hk_fpt);
-    hk_inline_unhook(&hk_df);
-    shadow_bp_exit();
-out_hk:
-    hk_exit();
-    return rc;
 }
 
 static void __exit shadow_exit(void)
 {
+    shadow_hooks_disable();
     if (sh_proc)
         remove_proc_entry("shadow_ctl", NULL);
-
-    shadow_bp_exit();
-    shadow_teardown_all();
-
-    if (shadow_exit_mmap_tramp) hk_inline_unhook(&hk_ex);
-    if (shadow_fpt_tramp) hk_inline_unhook(&hk_fpt);
-    hk_inline_unhook(&hk_df);
-    hk_exit();
+    if (hk_engine_ready)
+        hk_exit();
     pr_info("shadow_lkm: exit\n");
 }
 
