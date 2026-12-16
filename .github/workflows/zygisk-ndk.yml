@@ -36,12 +36,12 @@ jobs:
           set -euxo pipefail
           TP="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
           cd zygisk_ndk
-          "$TP/aarch64-linux-android24-clang" -O2 -Wall -fPIC -fvisibility=hidden \
-            -ffunction-sections -fdata-sections -I. module_v2.c \
-            -shared -Wl,--gc-sections -Wl,--version-script=export.map \
-            -o libzygisk_riskstub_v2_bionic.so
-          file libzygisk_riskstub_v2_bionic.so
-          "$TP/llvm-nm" -D libzygisk_riskstub_v2_bionic.so | grep zn_module
+          "$TP/aarch64-linux-android24-clang++" -O2 -Wall -fPIC -fvisibility=hidden -fno-rtti \
+            -ffunction-sections -fdata-sections -I. module_std.cpp \
+            -shared -Wl,--gc-sections -Wl,--version-script=export_std.map \
+            -o libzygisk_std_bionic.so
+          file libzygisk_std_bionic.so
+          "$TP/llvm-nm" -D libzygisk_std_bionic.so | grep zygisk_module_entry
 
       - name: Commit artifact back
         run: |
@@ -49,6 +49,6 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config user.name "ci-build"
           git config user.email "ci@local"
-          git add -f zygisk_ndk/libzygisk_riskstub_v2_bionic.so
+          git add -f zygisk_ndk/libzygisk_std_bionic.so
           git commit -m "ci: zygisk ndk bionic so [skip ci]" || echo "nothing to commit"
           git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:research/zygisk-ndk
