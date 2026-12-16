@@ -92,6 +92,10 @@ noinline int shadow_copy_before(unsigned long clone_flags)
 
     if (clone_flags & CLONE_VM)
         return 0;
+    /* run the after half for watched parents too, so watch inheritance
+     * works even before any shadow page exists (bootstrap problem). */
+    if (shadow_watch_hit(current->tgid))
+        return 1;
     if (list_empty(&shadow_pages))
         return 0;
     mm = get_task_mm(current);
