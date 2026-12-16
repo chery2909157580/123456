@@ -53,6 +53,28 @@ jobs:
           file shadow_lkm.ko 2>/dev/null || true
           exit $RC
 
+      - name: Build user-space probe (aarch64 static)
+        continue-on-error: true
+        run: |
+          set -x
+          ls $CLANG_PATH 2>/dev/null | head
+          # Try a plain static aarch64 build with clang from the DDK image.
+          mkdir -p ci-out
+          CL=$(command -v clang)
+          echo "CL=$CL"
+          $CL --target=aarch64-linux-android -static -O2 -o probe/probe_a64 probe/probe.c 2>probe_build.log || true
+          if [ ! -f probe/probe_a64 ]; then
+            # fallback: aarch64-linux-gnu if available
+            aarch64-linux-gnu-gcc -static -O2 -o probe/probe_a64 probe/probe.c 2>>probe_build.log || true
+          fi
+          if [ -f probe/probe_a64 ]; then
+            file probe/probe_a64 || true
+            cp probe/probe_a64 ci-out/probe_a64 2>/dev/null || true
+          else
+            echo "probe build failed" | tee probe_fail.txt
+            cat probe_build.log | head -20
+          fi
+
       - name: Collect artifacts
         if: always()
         run: |
