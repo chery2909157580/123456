@@ -71,7 +71,9 @@ void _start(void)
     /* orig: mov w0,#0x41 ; ret = 41 00 80 52 c0 03 5f d6 */
     b[0]=0x41; b[1]=0x00; b[2]=0x80; b[3]=0x52;
     b[4]=0xc0; b[5]=0x03; b[6]=0x5f; b[7]=0xd6;
-    __builtin___clear_cache((char*)p, (char*)(p+4096));
+    /* no __clear_cache: -nostdlib has no libgcc; icache flush emitted below */
+    asm volatile("dc cvau, %0; dsb ish; ic ivau, %0; dsb ish; isb"
+                 :: "r"(p) : "memory");
 
     puts_("PID=", 4);
     puthex((ulong)sys_call(SYS_getpid, 0,0,0,0,0,0));
