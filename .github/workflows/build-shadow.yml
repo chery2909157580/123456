@@ -1,0 +1,74 @@
+name: build-shadow-lkm
+
+# Compiles the shadow-page PoC LKM against the android12-5.10 GKI DDK image
+# (the same image that builds kernelsu.ko / susfs_guard_lkm.ko on target).
+# Commits build.log + .ko into ci-out/ on this branch so they can be fetched
+# over SSH (HTTPS artifact download is unavailable to the author).
+on:
+  push:
+    branches: [research/shadow-lkm]
+    paths:
+      - 'kernel/**'
+      - '.github/workflows/build-shadow.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-shadow-lkm
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: "ghcr.io/ylarod/ddk-min:android12-5.10-20260828@sha256:272ada1e61c525116032246df2a790d1ccec1804b7a9e0b09203c5e650dcb78e"
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/shadow-lkm
+          fetch-depth: 0
+
+      - name: Inspect DDK environment
+        run: |
+          echo "KDIR=$KDIR"
+          echo "KERNEL_SRC=$KERNEL_SRC"
+          echo "CLANG_PATH=$CLANG_PATH"
+          clang --version | head -1
+          test -f "$KDIR/Makefile" || { echo "::error::no prepared KDIR"; exit 1; }
+
+      - name: Build shadow_lkm.ko
+        id: build
+        continue-on-error: true
+        working-directory: shadow_lkm/kernel
+        run: |
+          make -k -C "$KDIR" M="$PWD" ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 modules 2>&1 | tee ../../build.log
+          ls -la shadow_lkm.ko 2>/dev/null || echo "NO KO"
+          file shadow_lkm.ko 2>/dev/null || true
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -e
+          mkdir -p ci-out
+          cp build.log ci-out/build.log 2>/dev/null || echo "no log" > ci-out/build.log
+          cp shadow_lkm/kernel/shadow_lkm.ko ci-out/ 2>/dev/null || true
+          {
+            echo "BUILD_OUTCOME=${{ steps.build.outcome }}"
+            echo "DATE=$(date -u)"
+            echo "KERNEL=$(cat /proc/version 2>/dev/null || echo n/a)"
+            ls -la ci-out
+          } > ci-out/status.txt
+
+      - name: Commit artifacts back
+        if: always()
+        run: |
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@local"
+          git add -f ci-out
+          git diff --cached --quiet && { echo "no changes"; exit 0; }
+          git commit -m "ci: shadow-lkm build artifacts"
+          git push origin HEAD:research/shadow-lkm
