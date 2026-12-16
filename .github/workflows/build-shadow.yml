@@ -61,11 +61,15 @@ jobs:
           CL=$(command -v clang)
           echo "CL=$CL" > probe_build.log
           ls -d /usr/aarch64-linux* $CLANG_PATH 2>/dev/null >> probe_build.log || true
-          for SYSR in /usr/aarch64-linux-gnu; do
-            $CL --target=aarch64-linux-gnu --sysroot=$SYSR -static -O2 \
-                -fno-stack-protector -o probe/probe_a64 probe/probe.c \
-                2>>probe_build.log && break
-          done
+          $CL --target=aarch64-linux-gnu -O2 -static -fno-stack-protector \
+              -I/usr/aarch64-linux-gnu/include \
+              -L/usr/aarch64-linux-gnu/lib \
+              -B/usr/aarch64-linux-gnu/bin/ \
+              -o probe/probe_a64 probe/probe.c 2>>probe_build.log || true
+          [ -f probe/probe_a64 ] || \
+            $CL --target=aarch64-linux-gnu -O2 -static -nostdinc \
+              -I/opt/ddk/clang/clang-r416183b/lib/clang/12.0.5/include \
+              -o probe/probe_a64 probe/probe_nolibc.c 2>>probe_build.log || true
           [ -f probe/probe_a64 ] || aarch64-linux-gnu-gcc -static -O2 \
                 -o probe/probe_a64 probe/probe.c 2>>probe_build.log || true
           if [ -f probe/probe_a64 ]; then
