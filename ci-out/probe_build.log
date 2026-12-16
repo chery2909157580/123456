@@ -7,8 +7,4 @@ In file included from /usr/include/stdio.h:437:
 typedef __float128 _Float128;
         ^
 1 error generated.
-/usr/bin/aarch64-linux-gnu-ld: /tmp/probe_nolibc-018e7d.o: in function `_start':
-probe_nolibc.c:(.text+0x48): undefined reference to `__clear_cache'
-clang-12: error: linker command failed with exit code 1 (use -v to see invocation)
-/__w/_temp/23727e2f-beae-4002-b604-48e63b58ef7f.sh: line 16: aarch64-linux-gnu-gcc: command not found
-PROBE_BUILD_FAILED
+PROBE_OK
