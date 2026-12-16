@@ -1,3 +1,4 @@
+// retrigger build: zn_module retain verify
 /*
  * module_official.cpp - Standard Zygisk module (official header + macro).
  * Research PoC. For use ONLY on devices/accounts you own.
