@@ -65,8 +65,10 @@ static void shadow_hooks_disable(void);
 
 noinline void shadow_exit_mmap_before(void *mm)
 {
-    if (mm)
+    if (mm) {
+        shadow_watch_ban_mm((struct mm_struct *)mm);
         shadow_teardown_mm((struct mm_struct *)mm);
+    }
 }
 EXPORT_SYMBOL_GPL(shadow_exit_mmap_before);
 

@@ -21,6 +21,12 @@ struct shadow_ksyms shadow_ksym;
 LIST_HEAD(shadow_pages);
 DEFINE_SPINLOCK(shadow_lock);
 
+/* >0 while a fork (dup_mmap) window is open: installs must not interleave,
+ * or the child inherits a shadow PTE whose page has no mapcount -> "Bad
+ * page map" at exit.  Checked inside shadow_install_page (airtight). */
+atomic_t shadow_fork_win = ATOMIC_INIT(0);
+EXPORT_SYMBOL_GPL(shadow_fork_win);
+
 #define SH_PTE_PFN_MASK 0x0000fffffffff000UL
 #define SH_PTE_TO_PFN(p) (((unsigned long)(p) & SH_PTE_PFN_MASK) >> PAGE_SHIFT)
 
@@ -130,6 +136,10 @@ int shadow_install_page(struct mm_struct *mm, unsigned long va,
     u64 orig_val, attr_base;
     unsigned long pfn_orig, pfn_shadow;
     void *orig_kva;
+
+    /* fork/exit windows must not see a fresh shadow PTE. */
+    if (atomic_read(&shadow_fork_win))
+        return -EBUSY;
 
     va &= PAGE_MASK;
     tmp = shadow_find_page(mm, va);
@@ -373,6 +383,8 @@ void shadow_fork_pause(struct mm_struct *mm)
     if (!mm)
         return;
 
+    atomic_inc(&shadow_fork_win);
+
     spin_lock(&shadow_lock);
     list_for_each_entry(sp, &shadow_pages, list) {
         if (nr >= SH_FORK_BATCH)
@@ -403,6 +415,8 @@ void shadow_fork_resume(struct mm_struct *mm)
 
     if (!mm)
         return;
+
+    atomic_dec(&shadow_fork_win);
 
     spin_lock(&shadow_lock);
     list_for_each_entry(sp, &shadow_pages, list) {

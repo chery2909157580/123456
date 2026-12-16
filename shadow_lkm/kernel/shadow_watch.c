@@ -108,6 +108,39 @@ int shadow_watch_del(pid_t pid)
     return rc;
 }
 
+/* mms inside exit_mmap: never install into them (orphan shadow PTEs hit
+ * unmap_page_range with no mapcount -> "Bad page map" -> panic_on_taint). */
+static struct mm_struct *sh_banned_mm[16];
+static int sh_nbanned;
+static DEFINE_SPINLOCK(sh_ban_lock);
+
+void shadow_watch_ban_mm(struct mm_struct *mm)
+{
+    spin_lock(&sh_ban_lock);
+    if (sh_nbanned < 16)
+        sh_banned_mm[sh_nbanned++] = mm;
+    else {
+        memmove(sh_banned_mm, sh_banned_mm + 1, sizeof(void *) * 15);
+        sh_banned_mm[15] = mm;
+    }
+    spin_unlock(&sh_ban_lock);
+}
+
+bool shadow_watch_mm_banned(struct mm_struct *mm)
+{
+    int i;
+    bool rc = false;
+
+    spin_lock(&sh_ban_lock);
+    for (i = 0; i < sh_nbanned; i++)
+        if (sh_banned_mm[i] == mm) {
+            rc = true;
+            break;
+        }
+    spin_unlock(&sh_ban_lock);
+    return rc;
+}
+
 /* search needle in haystack (kernel memmem) */
 static const void *sh_memmem(const void *h, size_t hl, const void *n, size_t nl)
 {
@@ -150,6 +183,9 @@ static void sweep_mm(struct mm_struct *mm)
     u8 sigbuf[SH_MAX_SIGS][SH_SIG_MAX];
     int siglens[SH_MAX_SIGS];
     int nsig = 0;
+
+    if (shadow_watch_mm_banned(mm))
+        return;
 
     down_read(&mm->mmap_lock);
     spin_lock(&sh_sig_lock);
