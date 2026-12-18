@@ -200,6 +200,20 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
         shadow_teardown_all();
         return count;
     }
+    /* Deterministic 4-byte signature: "sig4 <8hexchars>".  The generic
+     * `sig` parser above truncates to 2 bytes on some shells; use this for
+     * fixed-width arm64 instruction signatures such as 1052ff97. */
+    if (!strncmp(kbuf, "sig4 ", 5)) {
+        unsigned int b0,b1,b2,b3;
+        unsigned char sb4[4];
+        if (sscanf(kbuf + 5, "%2x%2x%2x%2x", &b0,&b1,&b2,&b3) != 4)
+            return -EINVAL;
+        sb4[0]=b0; sb4[1]=b1; sb4[2]=b2; sb4[3]=b3;
+        n = shadow_sig_add(sb4, 4);
+        pr_info("shadow_lkm: sig4#%d registered (4 bytes)\n", n);
+        return n < 0 ? n : count;
+    }
+
     {
         unsigned char sb[33];
         int p = 0;
