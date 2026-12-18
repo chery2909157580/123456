@@ -25,6 +25,15 @@
  * shell's suicide simply has no effect while our hook stays installed and can
  * capture plaintext.
  *
+ * CRITICAL discrimination (learned from first experiment): normal Java NPEs in
+ * ART ALSO raise force_sig_fault(SIGSEGV, ..., low addr) at very high frequency
+ * (~2e5/s) - that is how ART implements null checks.  Matching on signo+low
+ * far alone misclassifies every NPE as suicide and wedges the app.  The suicide
+ * blocks first execute `mov x0,#0; mov sp,x0`, so at the real suicide the
+ * interrupted USER stack pointer is exactly 0, which never happens for a Java
+ * NPE.  We therefore require current_pt_regs()->sp == 0 (plus low far).  A
+ * `npe` counter tracks the low-addr SIGSEGVs we deliberately leave alone.
+ *
  * Everything is gated by an off-by-default switch and a procfs control node:
  *   echo enable  > /proc/sigguard
  *   echo disable > /proc/sigguard
@@ -45,6 +54,8 @@
 #include <linux/uaccess.h>
 #include <linux/atomic.h>
 #include <linux/spinlock.h>
+#include <linux/sched.h>
+#include <asm/ptrace.h>
 
 #include "symbol_resolver.h"
 
@@ -59,8 +70,9 @@
 static struct kprobe sig_kp;
 static bool sig_kp_armed;
 static bool sigguard_enabled;                 /* off by default */
-static atomic64_t sg_seen  = ATOMIC64_INIT(0); /* matching SIGSEGVs intercepted */
+static atomic64_t sg_seen  = ATOMIC64_INIT(0); /* suicide SIGSEGVs intercepted (sp==0) */
 static atomic64_t sg_total = ATOMIC64_INIT(0); /* all arm64_force_sig_fault hits for target */
+static atomic64_t sg_npe   = ATOMIC64_INIT(0); /* low-addr SIGSEGV left alone (sp!=0) */
 
 /* comm check: comm is 16 bytes, NUL padded; compare exact 8-byte target plus boundary */
 static inline bool is_target_comm(void)
@@ -89,12 +101,24 @@ static int sig_kp_pre(struct kprobe *p, struct pt_regs *regs)
 	far   = (unsigned long)regs->regs[2];
 
 	if (signo == SIGSEGV_NR && far < LOW_ADDR_LIMIT) {
-		atomic64_inc(&sg_seen);
-		/* Rewrite SIGSEGV -> SIGCONT in x0.  The kernel will store this new
-		 * value back from pt_regs after the handler, so the signal actually
-		 * force-sent is SIGCONT (default action: continue), not a fatal
-		 * SIGSEGV.  Function runs to completion: no stack/PC corruption. */
-		regs->regs[0] = SIGCONT_NR;
+		/*
+		 * current_pt_regs() is the interrupted user context of the faulting
+		 * thread.  A real Bangbang suicide has just run `mov x0,#0; mov sp,x0`
+		 * so user sp == 0.  A normal ART null-check NPE has a healthy sp.
+		 * Without this test every Java NPE (~2e5/s) would be misclassified.
+		 */
+		struct pt_regs *uregs = current_pt_regs();
+		unsigned long usp = uregs ? uregs->sp : ~0UL;
+
+		if (usp == 0) {
+			atomic64_inc(&sg_seen);
+			/* Rewrite signo in x0; function runs to completion, sends SIGCONT
+			 * instead of a fatal SIGSEGV.  No stack/PC manipulation. */
+			regs->regs[0] = SIGCONT_NR;
+			return 0;
+		}
+		/* ordinary low-addr SIGSEGV (Java NPE): leave untouched */
+		atomic64_inc(&sg_npe);
 	}
 	return 0;
 }
@@ -139,10 +163,11 @@ static void sigguard_disarm(void)
 /* ---- procfs control: /proc/sigguard ---- */
 static int sg_show(struct seq_file *m, void *v)
 {
-	seq_printf(m, "enabled=%d armed=%d seen=%lld total=%lld target=%s sym=%s\n",
+	seq_printf(m, "enabled=%d armed=%d seen=%lld npe=%lld total=%lld target=%s sym=%s\n",
 		   READ_ONCE(sigguard_enabled) ? 1 : 0,
 		   sig_kp_armed ? 1 : 0,
 		   (long long)atomic64_read(&sg_seen),
+		   (long long)atomic64_read(&sg_npe),
 		   (long long)atomic64_read(&sg_total),
 		   TARGET_COMM, SIGGUARD_SIG);
 	return 0;
@@ -170,6 +195,7 @@ static ssize_t sg_write(struct file *file, const char __user *buf,
 			return ret;
 		atomic64_set(&sg_seen, 0);
 		atomic64_set(&sg_total, 0);
+		atomic64_set(&sg_npe, 0);
 		WRITE_ONCE(sigguard_enabled, true);
 		pr_info("sigguard: ENABLED (swallow low-addr SIGSEGV for %s)\n",
 			TARGET_COMM);
