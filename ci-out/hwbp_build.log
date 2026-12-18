@@ -1,0 +1,14 @@
+In file included from probe/hwbp_capture.c:15:
+In file included from /usr/include/stdio.h:437:
+/usr/include/bits/floatn.h:97:9: error: __float128 is not supported on this target
+typedef __float128 _Float128;
+        ^
+In file included from probe/hwbp_capture.c:20:
+In file included from /usr/include/errno.h:28:
+In file included from /usr/include/bits/errno.h:26:
+/usr/include/linux/errno.h:1:10: fatal error: 'asm/errno.h' file not found
+#include <asm/errno.h>
+         ^~~~~~~~~~~~~
+2 errors generated.
+/__w/_temp/39bbc5c8-5cf8-4b28-9609-a679116c0c20.sh: line 9: aarch64-linux-gnu-gcc: command not found
+HWBP_BUILD_FAILED
