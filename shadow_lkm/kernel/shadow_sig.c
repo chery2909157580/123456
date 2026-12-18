@@ -17,10 +17,13 @@
  *   - current->comm == "com.icbc"      (target app only)
  *   - signo == SIGSEGV (11)
  *   - far < 0x10000                    (自杀特征: 跳未映射低地址)
- * and returns 1 from pre_handler, which makes the kernel skip the probed
- * instruction, i.e. the SIGSEGV is never force-sent.  The faulting thread
- * resumes at its next instruction (after the `br`), so the shell's suicide
- * simply has no effect while our hook stays installed and can capture plaintext.
+ * rewrites the signal number in x0 from SIGSEGV to SIGCONT (a harmless
+ * "continue" signal with default action = ignore/continue).  The function then
+ * runs to completion normally - no PC/stack manipulation, no skipped prologue,
+ * no emulated return - but the process receives SIGCONT instead of SIGSEGV and
+ * therefore does not die.  The faulting thread resumes after the `br`, so the
+ * shell's suicide simply has no effect while our hook stays installed and can
+ * capture plaintext.
  *
  * Everything is gated by an off-by-default switch and a procfs control node:
  *   echo enable  > /proc/sigguard
@@ -50,6 +53,7 @@
 #define SIGGUARD_SIG    "arm64_force_sig_fault"
 
 #define SIGSEGV_NR      11
+#define SIGCONT_NR      18
 #define LOW_ADDR_LIMIT  0x10000UL
 
 static struct kprobe sig_kp;
@@ -86,8 +90,11 @@ static int sig_kp_pre(struct kprobe *p, struct pt_regs *regs)
 
 	if (signo == SIGSEGV_NR && far < LOW_ADDR_LIMIT) {
 		atomic64_inc(&sg_seen);
-		/* return 1 => kernel skips the probed instruction => no signal sent */
-		return 1;
+		/* Rewrite SIGSEGV -> SIGCONT in x0.  The kernel will store this new
+		 * value back from pt_regs after the handler, so the signal actually
+		 * force-sent is SIGCONT (default action: continue), not a fatal
+		 * SIGSEGV.  Function runs to completion: no stack/PC corruption. */
+		regs->regs[0] = SIGCONT_NR;
 	}
 	return 0;
 }
