@@ -204,17 +204,24 @@ static int sh_direct_patch(struct mm_struct *mm, unsigned long va,
 
     memcpy((char *)kva + off, patch, len);
 
-    /* Clean D-cache to PoU then invalidate I-cache by kernel VA, avoiding
-     * flush_icache_range() which expands to mte_sync_tags() (unexported on
-     * this 5.10 GKI, caused insmod -ENOENT). */
+    /* ROOT-CAUSE FIX 2026-12-18:
+     * Direct byte patches read back fresh but the CPU still executed the
+     * ORIGINAL instruction stream (tombstone x12=0xb6a215dd proved the
+     * 0x33070 `and` ran).  Cause: `ic ivau` is VA-indexed; we invalidated by
+     * KERNEL va (kva) while the CPU fetches by USER va.  On a VIPT I-cache
+     * those alias, so the stale line survived.
+     * Fix: clean D-cache to PoU by kernel VA (D-cache is PIPT, alias-safe),
+     * then invalidate ALL I-cache in the inner-shareable domain with
+     * `ic ialluis` -- VA-independent, reaches every PE.  Avoid
+     * flush_icache_range() (expands to unexported mte_sync_tags on this
+     * 5.10 GKI -> insmod -ENOENT). */
     asm volatile("mrs %0, ctr_el0" : "=r"(ctr_el0));
     line_size = 4UL << ((ctr_el0 >> 16) & 0xf);
     end = (unsigned long)kva + PAGE_SIZE;
     for (a = (unsigned long)kva & ~(line_size - 1); a < end; a += line_size)
         asm volatile("dc cvau, %0" : : "r"(a) : "memory");
     asm volatile("dsb ish" : : : "memory");
-    for (a = (unsigned long)kva & ~(line_size - 1); a < end; a += line_size)
-        asm volatile("ic ivau, %0" : : "r"(a) : "memory");
+    asm volatile("ic ialluis" : : : "memory");
     asm volatile("dsb ish" : : : "memory");
     asm volatile("isb" : : : "memory");
     return 0;
