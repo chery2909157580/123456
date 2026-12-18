@@ -38,6 +38,10 @@ MODULE_VERSION("0.6-full");
 extern void shadow_df_stub(void);
 extern void shadow_fpt_stub(void);
 extern void shadow_exit_mmap_stub(void);
+
+/* shadow_sig.c: opt-in kprobe guard against com.icbc low-addr suicide SIGSEGV */
+int shadow_sig_init(void);
+void shadow_sig_exit(void);
 extern void shadow_dup_stub(void);
 extern void shadow_brk_stub(void);
 extern void shadow_step_stub(void);
@@ -551,13 +555,19 @@ static int __init shadow_init(void)
         remove_proc_entry("shadow_ctl", NULL);
         return rc;
     }
+    /* sigguard: signal-level suicide fallback, OFF until explicitly enabled */
+    rc = shadow_sig_init();
+    if (rc)
+        pr_warn("shadow_lkm: sigguard init failed %d (non-fatal)\n", rc);
     pr_info("shadow_lkm: loaded SAFE (hooks OFF, resolver ready). "
-            "write 'enable' to /proc/shadow_ctl to install hooks.\n");
+            "write 'enable' to /proc/shadow_ctl to install hooks; "
+            "'enable' to /proc/sigguard for suicide SIGSEGV guard.\n");
     return 0;
 }
 
 static void __exit shadow_exit(void)
 {
+    shadow_sig_exit();
     shadow_watch_exit();
     shadow_hooks_disable();
     if (sh_proc)
