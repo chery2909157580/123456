@@ -312,6 +312,26 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
             return n < 0 ? n : count;
         }
     }
+    /* "mmadd <patchoff_hex> <hexbytes>" - append a patch segment to the
+     * current mmon page (call after mmon). e.g. "mmadd 3e8 47010014". */
+    if (!strncmp(kbuf, "mmadd ", 6)) {
+        unsigned int po = 0;
+        unsigned char mb[16];
+        int k = 0, consumed = 0;
+        if (sscanf(kbuf + 6, "%x %n", &po, &consumed) < 1)
+            return -EINVAL;
+        while (k < 16 && kbuf[6 + consumed + k*2] &&
+               kbuf[6 + consumed + 2*k + 1]) {
+            unsigned int b;
+            if (sscanf(kbuf + 6 + consumed + k*2, "%2x", &b) != 1)
+                return -EINVAL;
+            mb[k++] = (unsigned char)b;
+        }
+        if (k <= 0)
+            return -EINVAL;
+        n = shadow_mm_addseg(po, mb, k);
+        return n < 0 ? n : count;
+    }
     if (!strncmp(kbuf, "mmoff", 5)) {
         shadow_mm_cfg(false, 0, 0, (const u8 *)"\x1f\x20\x03\xd5", 4);
         return count;

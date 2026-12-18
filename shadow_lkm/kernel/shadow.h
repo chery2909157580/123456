@@ -139,6 +139,7 @@ int shadow_install_page(struct mm_struct *mm, unsigned long va,
                         const void *patch, unsigned int len, unsigned int off);
 struct shadow_page *shadow_find_page(struct mm_struct *mm, unsigned long va);
 void shadow_page_put(struct shadow_page *sp);
+int shadow_mm_addseg(unsigned int off, const u8 *patch, int patchlen);
 void shadow_free_page(struct shadow_page *sp);
 int shadow_switch_pte(struct shadow_page *sp, bool to_shadow);
 int shadow_begin_stepping(struct shadow_page *sp, struct task_struct *task);

@@ -34,11 +34,21 @@
 static int sh_mm_mode;
 /* comm prefix filter; empty means match any process.  Set via "mmon" args. */
 static char sh_mm_comm[16] = "com.icbc";
-/* Configurable via /proc/shadow_ctl (mmon / mmoff / mmpatch). */
+/* Configurable via /proc/shadow_ctl (mmon / mmoff / mmpatch).
+ * Multiple patch segments in ONE page are supported (the bangbang packer
+ * has several suicide guards in the same 0x38000 page). */
+#define SH_MAX_SEGS 12
+struct sh_seg {
+    unsigned int off;
+    u8 bytes[16];
+    int len;
+};
 static unsigned long sh_mm_fileoff = 0x5e000UL;  /* target page file offset */
-static unsigned int  sh_mm_patchoff = 0x624;     /* byte offset within page */
-static u8            sh_mm_patch[16] = { 0x1f,0x20,0x03,0xd5 }; /* NOP */
+static unsigned int  sh_mm_patchoff = 0x624;     /* legacy: segment 0 off */
+static u8            sh_mm_patch[16] = { 0x1f,0x20,0x03,0xd5 }; /* legacy */
 static int           sh_mm_patchlen = 4;
+static struct sh_seg sh_segs[SH_MAX_SEGS];
+static int           sh_nsegs;
 static bool          sh_mm_on;
 atomic_t sh_mm_seen, sh_mm_installed, sh_mm_skip_flag, sh_mm_skip_fptr;
 atomic_t sh_mm_queued, sh_mm_readback_ok;
@@ -100,6 +110,14 @@ int shadow_mm_cfg(bool on, unsigned long fileoff, unsigned int patchoff,
     sh_mm_patchoff = patchoff;
     memcpy(sh_mm_patch, patch, patchlen);
     sh_mm_patchlen = patchlen;
+    /* reset the segment list; segments are added via shadow_mm_addseg() */
+    sh_nsegs = 0;
+    if (on) {
+        sh_segs[0].off = patchoff;
+        sh_segs[0].len = patchlen;
+        memcpy(sh_segs[0].bytes, patch, patchlen);
+        sh_nsegs = 1;
+    }
     sh_mm_on = on;
     atomic_set(&sh_mm_seen, 0);
     atomic_set(&sh_mm_installed, 0);
@@ -107,6 +125,21 @@ int shadow_mm_cfg(bool on, unsigned long fileoff, unsigned int patchoff,
     atomic_set(&sh_mm_readback_ok, 0);
     pr_info("shadow_mm: cfg on=%d fileoff=0x%lx patchoff=0x%x len=%d\n",
             on, sh_mm_fileoff, sh_mm_patchoff, sh_mm_patchlen);
+    return 0;
+}
+
+/* Append a patch segment (same page as sh_mm_fileoff).  Call after cfg(on). */
+int shadow_mm_addseg(unsigned int off, const u8 *patch, int patchlen)
+{
+    if (patchlen <= 0 || patchlen > (int)sizeof(sh_segs[0].bytes) || (off & 3))
+        return -EINVAL;
+    if (sh_nsegs >= SH_MAX_SEGS)
+        return -ENOSPC;
+    sh_segs[sh_nsegs].off = off;
+    sh_segs[sh_nsegs].len = patchlen;
+    memcpy(sh_segs[sh_nsegs].bytes, patch, patchlen);
+    sh_nsegs++;
+    pr_info("shadow_mm: addseg off=0x%x len=%d (total %d)\n", off, patchlen, sh_nsegs);
     return 0;
 }
 
@@ -276,13 +309,33 @@ static void sh_patch_worker(struct work_struct *w)
      * the freshly installed shadow.  At +120ms the page is no longer written,
      * so the r-- original / --x shadow split stays stable. */
     if (sh_mm_mode == 1) {
-        rc = shadow_install_page(mm, job->va, sh_mm_patch,
-                                 sh_mm_patchlen, sh_mm_patchoff);
+        /* install with segment 0, then append the rest into the same shadow
+         * page.  This lets one install cover all suicide guards in a page. */
+        rc = shadow_install_page(mm, job->va,
+                                 sh_nsegs ? sh_segs[0].bytes : sh_mm_patch,
+                                 sh_nsegs ? sh_segs[0].len : sh_mm_patchlen,
+                                 sh_nsegs ? sh_segs[0].off : sh_mm_patchoff);
         if (rc == 0 || rc == -EEXIST) {
+            int i;
+            struct shadow_page *sp = shadow_find_page(mm, job->va);
+            if (sp && sp->shadow_kva) {
+                for (i = 1; i < sh_nsegs; i++)
+                    memcpy((char *)sp->shadow_kva + sh_segs[i].off,
+                           sh_segs[i].bytes, sh_segs[i].len);
+                if (sh_nsegs > 1) {
+                    asm volatile("dsb ish" : : : "memory");
+                    asm volatile("ic ialluis" : : : "memory");
+                    asm volatile("dsb ish" : : : "memory");
+                    asm volatile("isb" : : : "memory");
+                }
+                pr_info("shadow_mm: appended %d extra segs to va=%lx\n",
+                        sh_nsegs - 1, job->va);
+                shadow_page_put(sp);
+            }
             atomic_inc(&sh_mm_installed);
             atomic_inc(&sh_mm_readback_ok);
-            pr_info("shadow_mm: SHADOW INSTALLED va=%lx off=0x%x rc=%d\n",
-                    job->va, sh_mm_patchoff, rc);
+            pr_info("shadow_mm: SHADOW INSTALLED va=%lx segs=%d rc=%d\n",
+                    job->va, sh_nsegs, rc);
             mmput(mm);
             job->mm = NULL;
             return;
