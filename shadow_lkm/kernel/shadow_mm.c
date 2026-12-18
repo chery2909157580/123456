@@ -20,9 +20,9 @@
 #include <linux/mm_types.h>
 #include <linux/sched.h>
 #include <linux/errno.h>
+#include <linux/string.h>
 #include <asm/pgtable.h>
 #include <asm/tlbflush.h>
-#include <asm/cacheflush.h>
 
 #include "shadow.h"
 
@@ -30,6 +30,8 @@
  * mode 1 = shadow_install_page (read-original/exec-patched, racy if re-written)
  */
 static int sh_mm_mode;
+/* comm prefix filter; empty means match any process.  Set via "mmon" args. */
+static char sh_mm_comm[16] = "com.icbc";
 /* Configurable via /proc/shadow_ctl (mmon / mmoff / mmpatch). */
 static unsigned long sh_mm_fileoff = 0x5e000UL;  /* target page file offset */
 static unsigned int  sh_mm_patchoff = 0x624;     /* byte offset within page */
@@ -97,7 +99,11 @@ noinline int shadow_mm_before(void *vma_p, unsigned long address,
     if (!(flags & 0x1))                 /* FAULT_FLAG_WRITE */
         return 0;
     mm = vma->vm_mm;
-    if (!mm || !shadow_watch_hit(current->tgid))
+    if (!mm)
+        return 0;
+    /* comm-based match: the app is launched after config, pid unknown.
+     * "com.icbc" is 9 chars; current->comm (TASK_COMM_LEN=16) holds it. */
+    if (sh_mm_comm[0] && strncmp(current->comm, sh_mm_comm, sizeof(current->comm)))
         return 0;
     if (!vma->vm_file || vma->vm_pgoff != 0)
         return 0;
