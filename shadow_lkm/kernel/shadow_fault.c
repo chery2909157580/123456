@@ -80,16 +80,22 @@ noinline int shadow_df_before(unsigned long far, unsigned int esr,
 
     if (access == SH_FAULT_EXEC && st == SH_STATE_ORIGINAL) {
         rc = shadow_switch_pte(sp, true);
+        pr_info("shadow_lkm: DF_EXEC_SWITCH va=%lx tgid=%d rc=%d (->shadow)\n",
+                sp->va, current->tgid, rc);
         shadow_page_put(sp);
         return rc == 0 ? 0 : 1;
     }
     if (access == SH_FAULT_READ && st == SH_STATE_SHADOW_X) {
         rc = shadow_switch_pte(sp, false);
+        pr_info("shadow_lkm: DF_READ_SWITCH va=%lx tgid=%d rc=%d (->orig)\n",
+                sp->va, current->tgid, rc);
         shadow_page_put(sp);
         return rc == 0 ? 0 : 1;
     }
     if (access == SH_FAULT_WRITE) {
         /* A write to a tracked page: retire all this mm's shadows to be safe. */
+        pr_info("shadow_lkm: DF_WRITE_TEARDOWN va=%lx tgid=%d state=%d\n",
+                sp->va, current->tgid, st);
         shadow_page_put(sp);
         shadow_teardown_mm(mm);
         return 1;                  /* let the real fault handler do the write */
