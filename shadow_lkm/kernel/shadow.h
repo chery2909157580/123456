@@ -156,6 +156,7 @@ void shadow_fault_exit(void);
 /* shadow_mm.c - decrypt-timed install on handle_mm_fault AFTER */
 extern unsigned long shadow_mm_tramp;
 extern atomic_t sh_mm_seen, sh_mm_installed, sh_mm_skip_flag, sh_mm_skip_fptr;
+extern atomic_t sh_mm_queued, sh_mm_readback_ok;
 struct sh_mm_state;
 int shadow_mm_before(void *vma, unsigned long address, unsigned int flags,
                      struct sh_mm_state *st);
@@ -163,6 +164,7 @@ void shadow_mm_after(struct sh_mm_state *st, unsigned int ret);
 int shadow_mm_cfg(bool on, unsigned long fileoff, unsigned int patchoff,
                   const u8 *patch, int patchlen);
 void shadow_mm_setmode(int mode);
+void shadow_mm_setdelay(unsigned int ms);
 
 /* shadow_gup.c */
 void shadow_gup_init(void);

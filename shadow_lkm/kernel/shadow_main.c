@@ -151,9 +151,9 @@ static int sh_proc_show(struct seq_file *m, void *v)
                atomic_read(&sh_sweeps), atomic_read(&sh_dbg_vmas),
                atomic_read(&sh_dbg_pages), atomic_read(&sh_dbg_nullpg),
                atomic_read(&sh_dbg_shadowed), atomic_read(&sh_dbg_nsig));
-    seq_printf(m, "mm_seen=%d mm_installed=%d mm_skip_flag=%d mm_skip_fptr=%d\n",
-               atomic_read(&sh_mm_seen), atomic_read(&sh_mm_installed),
-               atomic_read(&sh_mm_skip_flag), atomic_read(&sh_mm_skip_fptr));
+    seq_printf(m, "mm_seen=%d mm_queued=%d mm_installed=%d mm_readback_ok=%d\n",
+               atomic_read(&sh_mm_seen), atomic_read(&sh_mm_queued),
+               atomic_read(&sh_mm_installed), atomic_read(&sh_mm_readback_ok));
     seq_puts(m, "va               orig_pfn         shadow_pfn       state\n");
     spin_lock(&shadow_lock);
     list_for_each_entry(sp, &shadow_pages, list)
@@ -274,6 +274,13 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
         if (sscanf(kbuf + 7, "%d", &mode) < 1)
             return -EINVAL;
         shadow_mm_setmode(mode);
+        return count;
+    }
+    if (!strncmp(kbuf, "mmdelay ", 8)) {
+        unsigned int ms = 0;
+        if (sscanf(kbuf + 8, "%u", &ms) < 1)
+            return -EINVAL;
+        shadow_mm_setdelay(ms);
         return count;
     }
     /* "mmon <fileoff_hex> <patchoff_hex> <hexbytes>\n" - arm decrypt-timed

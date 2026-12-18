@@ -21,6 +21,8 @@
 #include <linux/sched.h>
 #include <linux/errno.h>
 #include <linux/string.h>
+#include <linux/workqueue.h>
+#include <linux/delay.h>
 #include <asm/pgtable.h>
 #include <asm/tlbflush.h>
 
@@ -39,6 +41,9 @@ static u8            sh_mm_patch[16] = { 0x1f,0x20,0x03,0xd5 }; /* NOP */
 static int           sh_mm_patchlen = 4;
 static bool          sh_mm_on;
 atomic_t sh_mm_seen, sh_mm_installed, sh_mm_skip_flag, sh_mm_skip_fptr;
+atomic_t sh_mm_queued, sh_mm_readback_ok;
+EXPORT_SYMBOL_GPL(sh_mm_queued);
+EXPORT_SYMBOL_GPL(sh_mm_readback_ok);
 EXPORT_SYMBOL_GPL(sh_mm_seen);
 EXPORT_SYMBOL_GPL(sh_mm_installed);
 EXPORT_SYMBOL_GPL(sh_mm_skip_flag);
@@ -54,6 +59,26 @@ struct sh_mm_state {
     bool candidate;
 };
 
+/* Deferred patch: the WRITE fault fires at the START of the packer's page
+ * decrypt; patching in the fault AFTER gets overwritten by the in-flight
+ * memcpy.  Queue a delayed work that runs after decrypt has settled. */
+static unsigned int sh_delay_ms = 120;   /* < 2s suicide window, > decrypt write */
+struct sh_mm_job {
+    struct delayed_work work;
+    struct mm_struct *mm;
+    unsigned long va;
+    int rounds;                          /* remaining re-patch rounds */
+};
+static struct sh_mm_job sh_job;
+static bool sh_job_init;
+
+void shadow_mm_setdelay(unsigned int ms)
+{
+    if (ms > 2000) ms = 2000;
+    sh_delay_ms = ms;
+    pr_info("shadow_mm: delay=%ums\n", sh_delay_ms);
+}
+
 void shadow_mm_setmode(int mode)
 {
     sh_mm_mode = mode ? 1 : 0;
@@ -66,6 +91,11 @@ int shadow_mm_cfg(bool on, unsigned long fileoff, unsigned int patchoff,
 {
     if (patchlen <= 0 || patchlen > (int)sizeof(sh_mm_patch) || (patchoff & 3))
         return -EINVAL;
+    /* cancel any pending deferred work and release its mm reference */
+    if (sh_job_init) {
+        cancel_delayed_work_sync(&sh_job.work);
+        if (sh_job.mm) { mmput(sh_job.mm); sh_job.mm = NULL; }
+    }
     sh_mm_fileoff = fileoff & PAGE_MASK;
     sh_mm_patchoff = patchoff;
     memcpy(sh_mm_patch, patch, patchlen);
@@ -73,6 +103,8 @@ int shadow_mm_cfg(bool on, unsigned long fileoff, unsigned int patchoff,
     sh_mm_on = on;
     atomic_set(&sh_mm_seen, 0);
     atomic_set(&sh_mm_installed, 0);
+    atomic_set(&sh_mm_queued, 0);
+    atomic_set(&sh_mm_readback_ok, 0);
     pr_info("shadow_mm: cfg on=%d fileoff=0x%lx patchoff=0x%x len=%d\n",
             on, sh_mm_fileoff, sh_mm_patchoff, sh_mm_patchlen);
     return 0;
@@ -188,12 +220,83 @@ static int sh_direct_patch(struct mm_struct *mm, unsigned long va,
     return 0;
 }
 
-/*
- * after(st, ret): ret is the vm_fault_t from handle_mm_fault.  On success the
- * leaf PTE now points at the freshly decrypted page, so patch it.  User mode
- * has not yet resumed, so the next instruction fetch sees our NOP.
- * VM_FAULT error-ish bits (0xf00) mean the page isn't ready -> skip.
- */
+/* Resolve the physical page backing va -> kernel VA (read-only walk). */
+static void *sh_page_kva(struct mm_struct *mm, unsigned long va)
+{
+    pgd_t *pgd = pgd_offset(mm, va);
+    p4d_t *p4d;
+    pud_t *pud;
+    pmd_t *pmd;
+    pte_t *ptep;
+    spinlock_t *ptl;
+    unsigned long pfn = 0;
+    void *kva = NULL;
+
+    if (pgd_none(*pgd) || pgd_bad(*pgd)) return NULL;
+    p4d = p4d_offset(pgd, va);
+    if (p4d_none(*p4d) || p4d_bad(*p4d)) return NULL;
+    pud = pud_offset(p4d, va);
+    if (pud_none(*pud) || pud_bad(*pud)) return NULL;
+    pmd = pmd_offset(pud, va);
+    if (pmd_none(*pmd) || pmd_trans_huge(*pmd) || pmd_bad(*pmd)) return NULL;
+    ptep = pte_offset_map_lock(mm, pmd, va, &ptl);
+    if (!ptep) return NULL;
+    if (pte_val(*ptep) & (1UL << 0))
+        pfn = (pte_val(*ptep) & 0x0000fffffffff000UL) >> PAGE_SHIFT;
+    pte_unmap_unlock(ptep, ptl);
+    if (pfn && pfn_valid(pfn))
+        kva = page_address(pfn_to_page(pfn));
+    return kva;
+}
+
+/* Deferred worker: runs sh_delay_ms after the WRITE fault, once the packer's
+ * in-place decrypt memcpy has settled.  Patches + reads back, re-arms a few
+ * times in case decrypt is still trickling in. */
+static void sh_patch_worker(struct work_struct *w)
+{
+    struct sh_mm_job *job = container_of(w, struct sh_mm_job, work.work);
+    struct mm_struct *mm = job->mm;
+    void *kva;
+    u32 before = 0, after = 0;
+    int rc;
+
+    if (!mm)
+        return;
+    kva = sh_page_kva(mm, job->va);
+    if (!kva) {
+        pr_info("shadow_mm: worker va=%lx no page\n", job->va);
+        goto rearm;
+    }
+    memcpy(&before, (char *)kva + sh_mm_patchoff, 4);
+    rc = sh_direct_patch(mm, job->va, sh_mm_patch, sh_mm_patchlen,
+                         sh_mm_patchoff);
+    kva = sh_page_kva(mm, job->va);
+    if (kva) {
+        memcpy(&after, (char *)kva + sh_mm_patchoff, 4);
+        pr_info("shadow_mm: worker va=%lx before=%08x after=%08x rc=%d r=%d\n",
+                job->va, before, after, rc, job->rounds);
+        if (after == *(u32 *)sh_mm_patch) {
+            atomic_inc(&sh_mm_installed);
+            atomic_inc(&sh_mm_readback_ok);
+            pr_info("shadow_mm: VERIFIED PATCH va=%lx off=0x%x\n",
+                    job->va, sh_mm_patchoff);
+            mmput(mm);
+            job->mm = NULL;
+            return;
+        }
+    }
+rearm:
+    if (--job->rounds > 0)
+        schedule_delayed_work(&job->work, msecs_to_jiffies(sh_delay_ms));
+    else {
+        pr_info("shadow_mm: worker gave up va=%lx\n", job->va);
+        mmput(mm);
+        job->mm = NULL;
+    }
+}
+
+/* after(): on a candidate WRITE fault, queue the deferred patch instead of
+ * patching in-fault (that copy gets overwritten by the decrypt memcpy). */
 noinline void shadow_mm_after(struct sh_mm_state *st, unsigned int ret)
 {
     int rc;
@@ -201,21 +304,30 @@ noinline void shadow_mm_after(struct sh_mm_state *st, unsigned int ret)
     if (!st || !st->candidate || !st->mm)
         return;
     if (ret & 0xf00) {
-        pr_info("shadow_mm: skip patch ret=0x%x\n", ret);
+        pr_info("shadow_mm: skip ret=0x%x\n", ret);
         return;
     }
-    if (sh_mm_mode == 0)
-        rc = sh_direct_patch(st->mm, st->va, sh_mm_patch, sh_mm_patchlen,
-                             sh_mm_patchoff);
-    else
-        rc = shadow_install_page(st->mm, st->va, sh_mm_patch, sh_mm_patchlen,
-                                 sh_mm_patchoff);
-    if (rc == 0) {
-        atomic_inc(&sh_mm_installed);
-        pr_info("shadow_mm: PATCHED mode=%d va=%lx off=0x%x tgid=%d\n",
-                sh_mm_mode, st->va, sh_mm_patchoff, current->tgid);
-    } else {
-        pr_info("shadow_mm: patch rc=%d mode=%d va=%lx\n", rc, sh_mm_mode, st->va);
+    if (sh_mm_mode != 0) {
+        rc = shadow_install_page(st->mm, st->va, sh_mm_patch,
+                                 sh_mm_patchlen, sh_mm_patchoff);
+        if (rc == 0) atomic_inc(&sh_mm_installed);
+        return;
     }
+    if (sh_job.mm == st->mm)          /* already queued for this mm */
+        return;
+    if (!sh_job_init) {
+        INIT_DELAYED_WORK(&sh_job.work, sh_patch_worker);
+        sh_job_init = true;
+    }
+    cancel_delayed_work_sync(&sh_job.work);
+    if (sh_job.mm) { mmput(sh_job.mm); sh_job.mm = NULL; }
+    sh_job.mm = st->mm;
+    mmget(st->mm);                      /* hold mm across delayed work */
+    sh_job.va = st->va;
+    sh_job.rounds = 12;
+    atomic_inc(&sh_mm_queued);
+    pr_info("shadow_mm: QUEUED va=%lx delay=%ums tgid=%d\n",
+            st->va, sh_delay_ms, current->tgid);
+    schedule_delayed_work(&sh_job.work, msecs_to_jiffies(sh_delay_ms));
 }
 EXPORT_SYMBOL_GPL(shadow_mm_after);
