@@ -204,11 +204,21 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
      * `sig` parser above truncates to 2 bytes on some shells; use this for
      * fixed-width arm64 instruction signatures such as 1052ff97. */
     if (!strncmp(kbuf, "sig4 ", 5)) {
-        unsigned int b0,b1,b2,b3;
         unsigned char sb4[4];
-        if (sscanf(kbuf + 5, "%2x%2x%2x%2x", &b0,&b1,&b2,&b3) != 4)
-            return -EINVAL;
-        sb4[0]=b0; sb4[1]=b1; sb4[2]=b2; sb4[3]=b3;
+        int k;
+        for (k = 0; k < 4; k++) {
+            int hi = kbuf[5 + k*2], lo = kbuf[6 + k*2];
+            int hv, lv;
+            if (hi >= '0' && hi <= '9') hv = hi - '0';
+            else if (hi >= 'a' && hi <= 'f') hv = hi - 'a' + 10;
+            else if (hi >= 'A' && hi <= 'F') hv = hi - 'A' + 10;
+            else return -EINVAL;
+            if (lo >= '0' && lo <= '9') lv = lo - '0';
+            else if (lo >= 'a' && lo <= 'f') lv = lo - 'a' + 10;
+            else if (lo >= 'A' && lo <= 'F') lv = lo - 'A' + 10;
+            else return -EINVAL;
+            sb4[k] = (hv << 4) | lv;
+        }
         n = shadow_sig_add(sb4, 4);
         pr_info("shadow_lkm: sig4#%d registered (4 bytes)\n", n);
         return n < 0 ? n : count;
