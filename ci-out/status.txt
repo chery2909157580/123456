@@ -1,11 +1,11 @@
 BUILD_OUTCOME=success
-DATE=Fri Dec 18 04:32:38 UTC 2026
+DATE=Fri Dec 18 04:36:40 UTC 2026
 KERNEL=Linux version 7.0.0-1024-azure (buildd@lcy02-amd64-051) (x86_64-linux-gnu-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, GNU ld (GNU Binutils for Ubuntu) 2.46) #25-Ubuntu SMP PREEMPT Wed Dec  2 14:21:04 UTC 2026
-total 2312
-drwxr-xr-x  2 root root    4096 Dec 18 04:32 .
-drwxr-xr-x 11 1001 1001    4096 Dec 18 04:32 ..
--rw-r--r--  1 root root    1818 Dec 18 04:32 build.log
--rwxr-xr-x  1 root root    3704 Dec 18 04:32 probe_a64
--rw-r--r--  1 root root     339 Dec 18 04:32 probe_build.log
--rw-r--r--  1 root root 2342760 Dec 18 04:32 shadow_lkm.ko
--rw-r--r--  1 root root     266 Dec 18 04:32 status.txt
+total 2288
+drwxr-xr-x  2 root root    4096 Dec 18 04:36 .
+drwxr-xr-x 11 1001 1001    4096 Dec 18 04:36 ..
+-rw-r--r--  1 root root    1818 Dec 18 04:36 build.log
+-rwxr-xr-x  1 root root    3704 Dec 18 04:36 probe_a64
+-rw-r--r--  1 root root     339 Dec 18 04:36 probe_build.log
+-rw-r--r--  1 root root 2315632 Dec 18 04:36 shadow_lkm.ko
+-rw-r--r--  1 root root     266 Dec 18 04:36 status.txt
