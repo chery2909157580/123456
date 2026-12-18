@@ -84,6 +84,28 @@ jobs:
           cp probe_build.log ci-out/probe_build.log
           head -30 probe_build.log
 
+      - name: Build hwbp_capture (aarch64 static, hardware breakpoint plaintext grabber)
+        continue-on-error: true
+        run: |
+          set -x
+          mkdir -p ci-out
+          CL=$(command -v clang)
+          $CL --target=aarch64-linux-gnu -O2 -static -fno-stack-protector \
+              -I/usr/aarch64-linux-gnu/include \
+              -L/usr/aarch64-linux-gnu/lib \
+              -B/usr/aarch64-linux-gnu/bin/ \
+              -o probe/hwbp_capture probe/hwbp_capture.c 2>hwbp_build.log || \
+          aarch64-linux-gnu-gcc -static -O2 -o probe/hwbp_capture probe/hwbp_capture.c 2>>hwbp_build.log || true
+          if [ -f probe/hwbp_capture ]; then
+            cp probe/hwbp_capture ci-out/hwbp_capture
+            file probe/hwbp_capture >> hwbp_build.log
+            echo HWBP_OK >> hwbp_build.log
+          else
+            echo HWBP_BUILD_FAILED >> hwbp_build.log
+          fi
+          cp hwbp_build.log ci-out/hwbp_build.log
+          cat hwbp_build.log
+
       - name: Collect artifacts
         if: always()
         run: |
