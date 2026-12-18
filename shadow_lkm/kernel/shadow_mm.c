@@ -166,13 +166,19 @@ static int sh_direct_patch(struct mm_struct *mm, unsigned long va,
 
     memcpy((char *)kva + off, patch, len);
 
+    /* Clean D-cache to PoU then invalidate I-cache by kernel VA, avoiding
+     * flush_icache_range() which expands to mte_sync_tags() (unexported on
+     * this 5.10 GKI, caused insmod -ENOENT). */
     asm volatile("mrs %0, ctr_el0" : "=r"(ctr_el0));
     line_size = 4UL << ((ctr_el0 >> 16) & 0xf);
     end = (unsigned long)kva + PAGE_SIZE;
     for (a = (unsigned long)kva & ~(line_size - 1); a < end; a += line_size)
         asm volatile("dc cvau, %0" : : "r"(a) : "memory");
     asm volatile("dsb ish" : : : "memory");
-    flush_icache_range((unsigned long)kva, (unsigned long)kva + PAGE_SIZE);
+    for (a = (unsigned long)kva & ~(line_size - 1); a < end; a += line_size)
+        asm volatile("ic ivau, %0" : : "r"(a) : "memory");
+    asm volatile("dsb ish" : : : "memory");
+    asm volatile("isb" : : : "memory");
     return 0;
 }
 
