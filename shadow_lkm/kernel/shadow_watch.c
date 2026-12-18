@@ -47,7 +47,9 @@ static int sh_nwatch;
 static DEFINE_SPINLOCK(sh_watch_lock);
 
 static struct task_struct *sh_thread;
-static atomic_t sh_sweeps, sh_hits, sh_installs;
+atomic_t sh_sweeps, sh_hits, sh_installs;
+atomic_t sh_dbg_vmas, sh_dbg_pages, sh_dbg_nullpg, sh_dbg_sigbytes;
+atomic_t sh_dbg_shadowed, sh_dbg_nsig, sh_dbg_nwatch;
 
 /* Watch-mode patch bytes are configurable at runtime via `wpatch <hex>`
  * on /proc/shadow_ctl.  Default is the original `mov w0,#0 ; ret` demo patch.
@@ -281,6 +283,7 @@ static void sweep_mm(struct mm_struct *mm)
          * The signature match keeps this safe: unrelated exec pages won't hit. */
         if (!(vma->vm_flags & VM_EXEC))
             continue;
+        atomic_inc(&sh_dbg_vmas);
         /* NOTE: do NOT exclude VM_WRITE - the packer's decrypt blob is RWX
          * (trampoline segment).  Writes to a shadowed page take the df
          * WRITE path (teardown + resweep), so churn is bounded. */
@@ -290,12 +293,16 @@ static void sweep_mm(struct mm_struct *mm)
             void *kva;
             int i, installed = 0;
 
+            atomic_inc(&sh_dbg_pages);
             pg = sh_page_at(mm, a);
-            if (!pg)
+            if (!pg) {
+                atomic_inc(&sh_dbg_nullpg);
                 continue;
+            }
 
             sp = shadow_find_page(mm, a);
             if (sp) {
+                atomic_inc(&sh_dbg_shadowed);
                 shadow_page_put(sp);
                 continue;                   /* already shadowed */
             }
@@ -322,6 +329,7 @@ static void sweep_mm(struct mm_struct *mm)
         }
     }
     up_read(&mm->mmap_lock);
+    atomic_set(&sh_dbg_nsig, nsig);
     atomic_inc(&sh_sweeps);
 }
 

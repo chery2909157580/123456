@@ -146,6 +146,10 @@ static int sh_proc_show(struct seq_file *m, void *v)
     seq_printf(m, "df=%d fpt=%d exit=%d brk=%d step=%d fork=%d\n",
                !!shadow_df_tramp, !!shadow_fpt_tramp, !!shadow_exit_mmap_tramp,
                !!shadow_brk_tramp, !!shadow_step_tramp, !!shadow_copy_tramp);
+    seq_printf(m, "sweep=%d vmas=%d pages=%d nullpg=%d shadowed=%d nsig=%d\n",
+               atomic_read(&sh_sweeps), atomic_read(&sh_dbg_vmas),
+               atomic_read(&sh_dbg_pages), atomic_read(&sh_dbg_nullpg),
+               atomic_read(&sh_dbg_shadowed), atomic_read(&sh_dbg_nsig));
     seq_puts(m, "va               orig_pfn         shadow_pfn       state\n");
     spin_lock(&shadow_lock);
     list_for_each_entry(sp, &shadow_pages, list)
