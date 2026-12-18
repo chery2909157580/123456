@@ -178,6 +178,17 @@ int shadow_install_page(struct mm_struct *mm, unsigned long va,
     if (patch && len)
         memcpy((char *)page_address(shadow_pg) + off, patch, len);
 
+    /* DIAG: read back what the shadow page actually contains at the patch
+     * site.  Confirms the exec-path byte is really our patch, not stale/orig. */
+    {
+        u32 rb_orig = 0, rb_shadow = 0;
+        memcpy(&rb_orig, (char *)orig_kva + off, 4);
+        memcpy(&rb_shadow, (char *)page_address(shadow_pg) + off, 4);
+        pr_info("shadow_lkm: PATCH_DIAG off=0x%x orig=%08x shadow=%08x want=%08x\n",
+                off, rb_orig, rb_shadow,
+                patch ? *(const u32 *)patch : 0);
+    }
+
     /*
      * Clean dcache to PoU by KERNEL VA.  The target's user VA may not be
      * mapped in this process (cross-process install), so cleaning by user VA
@@ -274,6 +285,20 @@ int shadow_switch_pte(struct shadow_page *sp, bool to_shadow)
     set_pte_at(sp->mm, sp->va, ptep, __pte(val));
     pte_unmap_unlock(ptep, ptl);
     shadow_flush_va(sp->mm, sp->va);
+
+    /* ROOT-CAUSE FIX 2026-12-18: on ORIGINAL -> SHADOW_X, the CPU's I-cache
+     * can still hold the OLD instruction line fetched through the user VA
+     * (flushing by kernel VA via ic ivau misses VIPT aliases).  The exec
+     * fault then "succeeds" but refetch hits the stale line and executes the
+     * original bytes -- which is why the suicide BL ran even though the PTE
+     * pointed at the patched shadow page.  Invalidate ALL I-cache in the IS
+     * domain (VA-independent) so the next fetch sees the shadow bytes. */
+    if (to_shadow) {
+        asm volatile("dsb ish" : : : "memory");
+        asm volatile("ic ialluis" : : : "memory");
+        asm volatile("dsb ish" : : : "memory");
+        asm volatile("isb" : : : "memory");
+    }
     return rc;
 }
 
