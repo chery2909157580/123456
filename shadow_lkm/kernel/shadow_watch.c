@@ -49,8 +49,21 @@ static DEFINE_SPINLOCK(sh_watch_lock);
 static struct task_struct *sh_thread;
 static atomic_t sh_sweeps, sh_hits, sh_installs;
 
-/* default patch: mov w0,#0 ; ret */
-static const u8 sh_patch[8] = { 0x00, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6 };
+/* Watch-mode patch bytes are configurable at runtime via `wpatch <hex>`
+ * on /proc/shadow_ctl.  Default is the original `mov w0,#0 ; ret` demo patch.
+ * For ICBC we set a 4-byte NOP (1f2003d5) to neutralize the suicide BL 0x5e624.
+ * Max length SH_SIG_MAX (32); install requires 4-byte alignment. */
+static u8 sh_patch_cfg[SH_SIG_MAX] = { 0x00,0x00,0x80,0x52, 0xc0,0x03,0x5f,0xd6 };
+static int sh_patch_len = 8;
+
+int shadow_patch_set(const u8 *bytes, int len)
+{
+    if (len <= 0 || len > SH_SIG_MAX || (len & 3))
+        return -EINVAL;
+    memcpy(sh_patch_cfg, bytes, len);
+    sh_patch_len = len;
+    return 0;
+}
 
 int shadow_sig_add(const u8 *bytes, int len)
 {
@@ -261,8 +274,11 @@ static void sweep_mm(struct mm_struct *mm)
     for (vma = mm->mmap; vma; vma = vma->vm_next) {
         unsigned long a;
 
-        if (vma->vm_file)
-            continue;                       /* file-backed: not the blob */
+        /* Scan ALL executable VMAs of a watched process, file-backed too.
+         * Bangbang decrypts libDexHelper in-place into its own file-backed
+         * RWXP mapping (verified: ... libDexHelper.so rwxp), not an anon blob;
+         * the old `if (vma->vm_file) continue` skipped exactly that mapping.
+         * The signature match keeps this safe: unrelated exec pages won't hit. */
         if (!(vma->vm_flags & VM_EXEC))
             continue;
         /* NOTE: do NOT exclude VM_WRITE - the packer's decrypt blob is RWX
@@ -293,9 +309,9 @@ static void sweep_mm(struct mm_struct *mm)
                 if (!hit)
                     continue;
                 off = (unsigned long)(hit - (const u8 *)kva);
-                if (off + 8 > PAGE_SIZE || (off & 3))
+                if (off + sh_patch_len > PAGE_SIZE || (off & 3))
                     continue;
-                if (shadow_install_page(mm, a, sh_patch, 8, off) == 0) {
+                if (shadow_install_page(mm, a, sh_patch_cfg, sh_patch_len, off) == 0) {
                     atomic_inc(&sh_installs);
                     installed = 1;
                     pr_info("shadow_watch: tgid=%d sig#%d va=%lx off=%lx patched\n",

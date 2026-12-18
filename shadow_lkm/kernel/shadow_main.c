@@ -219,6 +219,24 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
         shadow_sig_clear();
         return count;
     }
+    {
+        unsigned char pb[32];
+        int p = 0;
+        if (sscanf(kbuf, "wpatch %n", &p) == 0 && p > 0) {
+            int len = 0;
+            while (len < 32 && kbuf[p + len * 2] && kbuf[p + len * 2 + 1]) {
+                unsigned int b;
+                if (sscanf(kbuf + p + len * 2, "%2x", &b) != 1)
+                    return -EINVAL;
+                pb[len++] = (unsigned char)b;
+            }
+            if (!len)
+                return -EINVAL;
+            n = shadow_patch_set(pb, len);
+            pr_info("shadow_lkm: watch patch set (%d bytes)\n", len);
+            return n < 0 ? n : count;
+        }
+    }
     if (!strncmp(kbuf, "watch ", 6)) {
         if (sscanf(kbuf + 6, "%d", &pid) < 1)
             return -EINVAL;
