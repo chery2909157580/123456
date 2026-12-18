@@ -194,9 +194,11 @@ int shadow_install_page(struct mm_struct *mm, unsigned long va,
         for (addr = kva & ~(line_size - 1); addr < end; addr += line_size)
             asm volatile("dc cvau, %0" : : "r"(addr) : "memory");
         asm volatile("dsb ish" : : : "memory");
+        for (addr = kva & ~(line_size - 1); addr < end; addr += line_size)
+            asm volatile("ic ivau, %0" : : "r"(addr) : "memory");
+        asm volatile("dsb ish" : : : "memory");
+        asm volatile("isb" : : : "memory");
     }
-    flush_icache_range((unsigned long)page_address(shadow_pg),
-                       (unsigned long)page_address(shadow_pg) + PAGE_SIZE);
 
     /*
      * Attribute template is the ORIGINAL PTE with PFN and permission bits
