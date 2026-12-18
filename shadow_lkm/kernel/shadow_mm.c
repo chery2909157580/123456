@@ -269,6 +269,31 @@ static void sh_patch_worker(struct work_struct *w)
 
     if (!mm)
         return;
+
+    /* mode 1: deferred shadow install.  Done here (NOT in fault AFTER) so the
+     * packer's decrypt memcpy has settled -- otherwise the follow-on WRITE
+     * fault hits our r-- original PTE and shadow_df's WRITE-teardown removes
+     * the freshly installed shadow.  At +120ms the page is no longer written,
+     * so the r-- original / --x shadow split stays stable. */
+    if (sh_mm_mode == 1) {
+        rc = shadow_install_page(mm, job->va, sh_mm_patch,
+                                 sh_mm_patchlen, sh_mm_patchoff);
+        if (rc == 0 || rc == -EEXIST) {
+            atomic_inc(&sh_mm_installed);
+            atomic_inc(&sh_mm_readback_ok);
+            pr_info("shadow_mm: SHADOW INSTALLED va=%lx off=0x%x rc=%d\n",
+                    job->va, sh_mm_patchoff, rc);
+            mmput(mm);
+            job->mm = NULL;
+            return;
+        }
+        pr_info("shadow_mm: shadow install rc=%d va=%lx r=%d\n",
+                rc, job->va, job->rounds);
+        goto rearm;
+    }
+
+    /* mode 0: direct physical-page byte patch (diagnostic; read-back fresh
+     * but execution still stale -- retained for A/B against mode 1). */
     kva = sh_page_kva(mm, job->va);
     if (!kva) {
         pr_info("shadow_mm: worker va=%lx no page\n", job->va);
@@ -306,20 +331,15 @@ rearm:
  * patching in-fault (that copy gets overwritten by the decrypt memcpy). */
 noinline void shadow_mm_after(struct sh_mm_state *st, unsigned int ret)
 {
-    int rc;
-
     if (!st || !st->candidate || !st->mm)
         return;
     if (ret & 0xf00) {
         pr_info("shadow_mm: skip ret=0x%x\n", ret);
         return;
     }
-    if (sh_mm_mode != 0) {
-        rc = shadow_install_page(st->mm, st->va, sh_mm_patch,
-                                 sh_mm_patchlen, sh_mm_patchoff);
-        if (rc == 0) atomic_inc(&sh_mm_installed);
-        return;
-    }
+    /* Both modes defer to the worker.  mode1 used to install here in the
+     * fault AFTER, but that collided with decrypt's follow-on WRITE fault and
+     * got torn down; deferring past the decrypt window keeps it stable. */
     if (sh_job.mm == st->mm)          /* already queued for this mm */
         return;
     if (!sh_job_init) {
