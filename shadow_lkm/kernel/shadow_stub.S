@@ -165,6 +165,32 @@ shadow_step_stub:
 	.size	shadow_step_stub, . - shadow_step_stub
 
 /* ------------------------------------------------------------------ */
+/* handle_mm_fault(vma=x0, address=x1, flags=x2) -> vm_fault_t (w0).
+ * before(vma, address, flags, &state) records a candidate; then the real
+ * handle_mm_fault runs (PTE becomes valid); after(&state, ret) installs the
+ * shadow NOP.  frame: [0..152] saved args, [160..] sh_mm_state, [200] ret.
+ */
+	.globl	shadow_mm_stub
+	.type	shadow_mm_stub, %function
+shadow_mm_stub:
+	SH_SAVE_ARGS
+	add	x3, sp, #160         /* &state */
+	bl	shadow_mm_before
+	SH_RESTORE_ARGS
+	ldr	x16, =shadow_mm_tramp
+	ldr	x16, [x16]
+	blr	x16
+	str	w0, [sp, #200]        /* save vm_fault_t */
+	add	x0, sp, #160          /* &state */
+	ldr	w1, [sp, #200]        /* ret */
+	bl	shadow_mm_after
+	ldr	w0, [sp, #200]        /* restore return value */
+	ldr	x30, [sp, #152]
+	add	sp, sp, #208
+	ret
+	.size	shadow_mm_stub, . - shadow_mm_stub
+
+/* ------------------------------------------------------------------ */
 /* copy_process(clone_flags, ...) -> task_struct *                     */
 /* Pause the parent's shadow PTEs around the mm copy, then resume them.  */
 /* frame: [160] paused flag, [200] returned task                        */

@@ -42,6 +42,7 @@ extern void shadow_dup_stub(void);
 extern void shadow_brk_stub(void);
 extern void shadow_step_stub(void);
 extern void shadow_copy_stub(void);
+extern void shadow_mm_stub(void);
 extern unsigned long shadow_df_tramp;    /* defined in shadow_fault.c */
 extern unsigned long shadow_fpt_tramp;   /* defined in shadow_gup.c */
 extern unsigned long shadow_brk_tramp;   /* defined in shadow_bp.c */
@@ -53,7 +54,7 @@ unsigned long shadow_dup_tramp;
 unsigned long shadow_copy_tramp;
 
 static struct hk_inline hk_df, hk_fpt, hk_ex, hk_dup;
-static struct hk_inline hk_brk, hk_step, hk_copy;
+static struct hk_inline hk_brk, hk_step, hk_copy, hk_mm;
 bool hooks_enabled;
 static bool hk_engine_ready;
 
@@ -150,6 +151,9 @@ static int sh_proc_show(struct seq_file *m, void *v)
                atomic_read(&sh_sweeps), atomic_read(&sh_dbg_vmas),
                atomic_read(&sh_dbg_pages), atomic_read(&sh_dbg_nullpg),
                atomic_read(&sh_dbg_shadowed), atomic_read(&sh_dbg_nsig));
+    seq_printf(m, "mm_seen=%d mm_installed=%d mm_skip_flag=%d mm_skip_fptr=%d\n",
+               atomic_read(&sh_mm_seen), atomic_read(&sh_mm_installed),
+               atomic_read(&sh_mm_skip_flag), atomic_read(&sh_mm_skip_fptr));
     seq_puts(m, "va               orig_pfn         shadow_pfn       state\n");
     spin_lock(&shadow_lock);
     list_for_each_entry(sp, &shadow_pages, list)
@@ -265,6 +269,47 @@ static ssize_t sh_proc_write(struct file *file, const char __user *buf,
             return n < 0 ? n : count;
         }
     }
+    if (!strncmp(kbuf, "mmmode ", 7)) {
+        int mode = 0;
+        if (sscanf(kbuf + 7, "%d", &mode) < 1)
+            return -EINVAL;
+        shadow_mm_setmode(mode);
+        return count;
+    }
+    /* "mmon <fileoff_hex> <patchoff_hex> <hexbytes>\n" - arm decrypt-timed
+     * install.  e.g. "mmon 5e000 624 1f2003d5".  "mmoff" disables it. */
+    if (!strncmp(kbuf, "mmon ", 5) || !strcmp(kbuf, "mmon")) {
+        unsigned long fo = 0;
+        unsigned int po = 0;
+        if (!strcmp(kbuf, "mmon")) {
+            const u8 def[4] = { 0x1f, 0x20, 0x03, 0xd5 };
+            n = shadow_mm_cfg(false, 0x5e000, 0x624, def, 4);
+            return n < 0 ? n : count;
+        }
+        {
+            unsigned char mb[16];
+            int k = 0;
+            n = 0;
+            if (sscanf(kbuf + 5, "%lx %x %n", &fo, &po, &n) < 2)
+                return -EINVAL;
+            while (k < (int)sizeof(mb) && kbuf[5 + n + k*2] &&
+                   kbuf[5 + n + 2*k + 1]) {
+                unsigned int b;
+                if (sscanf(kbuf + 5 + n + k*2, "%2x", &b) != 1)
+                    return -EINVAL;
+                mb[k++] = (unsigned char)b;
+            }
+            if (k <= 0)
+                return -EINVAL;
+            n = shadow_mm_cfg(true, fo, po, mb, k);
+            return n < 0 ? n : count;
+        }
+    }
+    if (!strncmp(kbuf, "mmoff", 5)) {
+        shadow_mm_cfg(false, 0, 0, (const u8 *)"\x1f\x20\x03\xd5", 4);
+        return count;
+    }
+
     if (!strncmp(kbuf, "watch ", 6)) {
         if (sscanf(kbuf + 6, "%d", &pid) < 1)
             return -EINVAL;
@@ -417,11 +462,16 @@ static int shadow_hooks_enable(void)
                              (unsigned long)shadow_copy_stub, &shadow_copy_tramp);
     if (rc)
         pr_warn("shadow_lkm: hook copy_process failed %d (fork barrier off)\n", rc);
+    rc = hk_inline_hook_stub(&hk_mm, "handle_mm_fault",
+                             (unsigned long)shadow_mm_stub, &shadow_mm_tramp);
+    if (rc)
+        pr_warn("shadow_lkm: hook handle_mm_fault failed %d (decrypt-timed install off)\n", rc);
 
     hooks_enabled = true;
-    pr_info("shadow_lkm: HOOKS ENABLED (df=%d fpt=%d exit=%d brk=%d step=%d fork=%d)\n",
+    pr_info("shadow_lkm: HOOKS ENABLED (df=%d fpt=%d exit=%d brk=%d step=%d fork=%d mm=%d)\n",
             !!shadow_df_tramp, !!shadow_fpt_tramp, !!shadow_exit_mmap_tramp,
-            !!shadow_brk_tramp, !!shadow_step_tramp, !!shadow_copy_tramp);
+            !!shadow_brk_tramp, !!shadow_step_tramp, !!shadow_copy_tramp,
+            !!shadow_mm_tramp);
     return 0;
 }
 
@@ -431,6 +481,11 @@ static void shadow_hooks_disable(void)
         return;
     shadow_bp_exit();
     shadow_teardown_all();
+    {
+        const u8 def[4] = { 0x1f, 0x20, 0x03, 0xd5 };
+        shadow_mm_cfg(false, 0x5e000, 0x624, def, 4);
+    }
+    if (shadow_mm_tramp)        { hk_inline_unhook(&hk_mm);  shadow_mm_tramp = 0; }
     if (shadow_copy_tramp)      { hk_inline_unhook(&hk_copy); shadow_copy_tramp = 0; }
     if (shadow_step_tramp)      { hk_inline_unhook(&hk_step); shadow_step_tramp = 0; }
     if (shadow_brk_tramp)       { hk_inline_unhook(&hk_brk); shadow_brk_tramp = 0; }
