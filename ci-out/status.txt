@@ -1,11 +1,11 @@
 BUILD_OUTCOME=success
-DATE=Fri Dec 18 05:32:26 UTC 2026
-KERNEL=Linux version 7.0.0-1021-aws (buildd@lcy02-amd64-078) (x86_64-linux-gnu-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, GNU ld (GNU Binutils for Ubuntu) 2.46) #22-Ubuntu SMP PREEMPT Wed Dec  2 13:39:49 UTC 2026
-total 2324
-drwxr-xr-x  2 root root    4096 Dec 18 05:32 .
-drwxr-xr-x 11 1001 1001    4096 Dec 18 05:32 ..
--rw-r--r--  1 root root    1818 Dec 18 05:32 build.log
--rwxr-xr-x  1 root root    3704 Dec 18 05:32 probe_a64
--rw-r--r--  1 root root     339 Dec 18 05:32 probe_build.log
--rw-r--r--  1 root root 2354376 Dec 18 05:32 shadow_lkm.ko
--rw-r--r--  1 root root     264 Dec 18 05:32 status.txt
+DATE=Fri Dec 18 05:35:14 UTC 2026
+KERNEL=Linux version 7.0.0-1024-azure (buildd@lcy02-amd64-051) (x86_64-linux-gnu-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0, GNU ld (GNU Binutils for Ubuntu) 2.46) #25-Ubuntu SMP PREEMPT Wed Dec  2 14:21:04 UTC 2026
+total 2328
+drwxr-xr-x  2 root root    4096 Dec 18 05:35 .
+drwxr-xr-x 11 1001 1001    4096 Dec 18 05:35 ..
+-rw-r--r--  1 root root    1818 Dec 18 05:35 build.log
+-rwxr-xr-x  1 root root    3704 Dec 18 05:35 probe_a64
+-rw-r--r--  1 root root     339 Dec 18 05:35 probe_build.log
+-rw-r--r--  1 root root 2356256 Dec 18 05:35 shadow_lkm.ko
+-rw-r--r--  1 root root     266 Dec 18 05:35 status.txt
