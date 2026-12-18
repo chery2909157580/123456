@@ -7,6 +7,7 @@
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/symbol_resolver.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_watch.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_mm.o
+  CC [M]  /__w/123456/123456/shadow_lkm/kernel/shadow_sig.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/kallrecon/lib/core.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/kallrecon/lib/access.o
   CC [M]  /__w/123456/123456/shadow_lkm/kernel/kallrecon/lib/discover.o
